@@ -36,6 +36,19 @@ class VisualFixTest {
         assertFalse(main.contains("liveDot, View.GONE"))
         // Scroll fallback wraps at the content budget.
         assertTrue(main.contains("mainFit.contentBudgetDp("))
+        // No bottom band in any sheet or menu (device
+        // report 2026-12-26, cleanness sheet): sheets stand
+        // on the bottom edge, scroll viewports run to that
+        // edge, navigation inset is end padding inside the
+        // scroll or pinned footer, never floating margin
+        // plus sheet padding stacked under the viewport.
+        assertTrue(main.contains("private val bottomMarginPx: Int = 0"))
+        assertTrue(main.contains("fun registerEndPaddedScroll(scroll: ScrollView)"))
+        assertTrue(main.contains("fun registerEndPaddedFooter(footer: View)"))
+        assertTrue(main.contains("val end = dp(DesignTokens.Space.S2) + insetBottomPx"))
+        assertFalse(main.contains("pctH(0.02f))\n        val content"))
+        assertTrue(main.split("registerEndPaddedScroll(scroll)").size >= 3)
+        assertTrue(main.split("registerEndPaddedFooter(").size >= 3)
         assertTrue(main.contains("root.minimumHeight = layoutDp("))
         // Cards over the hero glow in both languages:
         // the landscape scroll wrapper carries the column.

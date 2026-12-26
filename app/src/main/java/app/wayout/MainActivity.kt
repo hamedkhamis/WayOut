@@ -4452,11 +4452,10 @@ class MainActivity : Activity() {
                 // only the bottom one mirrored: a landscape
                 // status or cutout inset taller than the
                 // navigation inset slid the handle under it.
-                val bottomSpace = dp(16) + lastBarInsetsPx[3]
                 val topSpace = maxOf(
-                    bottomSpace, dp(8) + lastBarInsetsPx[1],
+                    dp(8) + lastBarInsetsPx[3], dp(8) + lastBarInsetsPx[1],
                 )
-                (windowHeightPx() - topSpace - bottomSpace)
+                (windowHeightPx() - topSpace)
                     .coerceAtLeast(dp(96))
             } else {
                 (windowHeightPx() * heightFraction).toInt()
@@ -4467,7 +4466,7 @@ class MainActivity : Activity() {
         /** The sheet's live height: the opening height, or grown toward [maxHeightPx] by the handle. */
         private var currentHeightPx: Int = sheetHeightPx
         /** The card's bottom margin: the exit travel clears height plus margin. */
-        private val bottomMarginPx: Int = dp(16)
+        private val bottomMarginPx: Int = 0
         private var insetBottomPx: Int = lastBarInsetsPx[3]
         /** Keyboard height while it stands over this sheet. */
         private var imeBottomPx: Int = 0
@@ -4490,6 +4489,42 @@ class MainActivity : Activity() {
         private var cornerRadiusPx: Int = dp(DesignTokens.Radius.SheetTop)
         /** The caller's own sheet padding, captured before the dock adds insets to it. */
         private var basePaddingPx: IntArray? = null
+        private val endPaddedScrolls = ArrayList<ScrollView>()
+        private val endPaddedFooters = ArrayList<View>()
+        /**
+         * No bottom band (device report 2026-12-26): the
+         * sheet stands on the bottom edge and its scroll
+         * viewport runs to that edge, content scrolling
+         * behind the transparent navigation pill. The
+         * navigation inset rides inside the scroll as end
+         * padding, so the last row rests clear of the pill
+         * at maximum scroll instead of clipping above an
+         * empty band of sheet padding, floating margin and
+         * inset stacked under the viewport.
+         */
+        fun registerEndPaddedScroll(scroll: ScrollView) {
+            scroll.clipToPadding = false
+            if (scroll !in endPaddedScrolls) endPaddedScrolls.add(scroll)
+            applyEndPadding()
+        }
+        /** Pinned footer rows clear the pill the same way, inside their own padding. */
+        fun registerEndPaddedFooter(footer: View) {
+            if (footer !in endPaddedFooters) endPaddedFooters.add(footer)
+            applyEndPadding()
+        }
+        private fun applyEndPadding() {
+            val end = dp(DesignTokens.Space.S2) + insetBottomPx
+            for (scroll in endPaddedScrolls) {
+                if (scroll.paddingBottom != end) {
+                    scroll.setPadding(scroll.paddingLeft, scroll.paddingTop, scroll.paddingRight, end)
+                }
+            }
+            for (footer in endPaddedFooters) {
+                if (footer.paddingBottom != end) {
+                    footer.setPadding(footer.paddingLeft, footer.paddingTop, footer.paddingRight, end)
+                }
+            }
+        }
         /** Exit travel at the live height, so a grown sheet still clears the screen. */
         private val travelPx: Int
             get() = currentHeightPx + bottomMarginPx + insetBottomPx
@@ -4588,7 +4623,7 @@ class MainActivity : Activity() {
                 isClickable = true
                 orientation = LinearLayout.VERTICAL
                 val pad = DesignTokens.Component.SheetPaddingDp
-                setPadding(dp(pad), 0, dp(pad), dp(DesignTokens.Space.S2))
+                setPadding(dp(pad), 0, dp(pad), 0)
                 // Edge to edge left and right (user order
                 // 2026-12-12): no side margins, top corners rounded,
                 // bottom corners square against the screen edges.
@@ -4936,8 +4971,10 @@ class MainActivity : Activity() {
             // taller, and its height shrinks to the room left
             // so the handle and title never leave the top of
             // the window when the keyboard rises in landscape.
-            val bottomInsetPx = maxOf(insetBottomPx, imeBottomPx)
-            val restBottomMarginPx = bottomMarginPx + bottomInsetPx
+            // Bottom edge, never floating over the pill:
+            // only the keyboard lifts the sheet, the
+            // navigation inset is end padding inside.
+            val restBottomMarginPx = bottomMarginPx + imeBottomPx
             val bottomMargin = (restBottomMarginPx * (1f - dock)).roundToInt()
             val rawHeightPx = if (liftPx >= 0f) {
                 sheetHeightPx + liftPx.roundToInt() +
@@ -5006,13 +5043,13 @@ class MainActivity : Activity() {
             val padLeft = base[0] + (barInsetsPx[0] * dock).roundToInt()
             val padTop = base[1] + (barInsetsPx[1] * dock).roundToInt()
             val padRight = base[2] + (barInsetsPx[2] * dock).roundToInt()
-            val padBottom = base[3] +
-                (maxOf(barInsetsPx[3], imeBottomPx) * dock).roundToInt()
+            val padBottom = base[3]
             if (padLeft != sheet.paddingLeft || padTop != sheet.paddingTop ||
                 padRight != sheet.paddingRight || padBottom != sheet.paddingBottom
             ) {
                 sheet.setPadding(padLeft, padTop, padRight, padBottom)
             }
+            applyEndPadding()
             scrim.alpha = DesignTokens.ScrimAlpha *
                 (1f - (sheet.translationY / dismissTravelPx).coerceIn(0f, 1f))
         }
@@ -7712,6 +7749,8 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(DesignTokens.Space.S2))
         }
         scroll.addView(
             content,
@@ -8677,7 +8716,10 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(DesignTokens.Space.S2))
         }
+        panel.setPadding(panel.paddingLeft, panel.paddingTop, panel.paddingRight, 0)
         scroll.addView(
             content,
             FrameLayout.LayoutParams(
@@ -10990,6 +11032,7 @@ class MainActivity : Activity() {
                 lastItemIndex = firstVisibleItemIndex
             }
         }
+        session.registerEndPaddedScroll(scroll)
         sheet.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         registerOverlay(OverlayKind.COUNTRY) {
             preservedCountry = (preservedCountry
@@ -12578,6 +12621,7 @@ class MainActivity : Activity() {
             },
         )
         buttons.addView(add, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        session.registerEndPaddedFooter(buttons)
         sheet.addView(buttons)
         session.show()
     }
@@ -13345,7 +13389,7 @@ class MainActivity : Activity() {
             DesignTokens.Component.SheetDefaultFraction,
             DesignTokens.Component.SheetFullscreenFraction,
         )
-        session.sheet.setPadding(pctW(0.04f), 0, pctW(0.04f), pctH(0.02f))
+        session.sheet.setPadding(pctW(0.04f), 0, pctW(0.04f), 0)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(sheetTitle("Speed Test"))
 
@@ -15469,7 +15513,7 @@ class MainActivity : Activity() {
         val sheet = session.sheet
         // Fraction padding, wider cards than the other sheets (user
         // ruling, 2026-12-10): 4% of the width each side.
-        sheet.setPadding(pctW(0.04f), 0, pctW(0.04f), pctH(0.02f))
+        sheet.setPadding(pctW(0.04f), 0, pctW(0.04f), 0)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         // Live, not a snapshot: the sheet re-renders in place
         // when the serving exit or its score changes under it,
@@ -15734,7 +15778,17 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
+            // Same no-band road as the sheets: end padding
+            // inside the scroll, panel bottom padding zero
+            // below, so content never clips above an empty
+            // band at the panel bottom.
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(DesignTokens.Space.S2))
         }
+        session.panel.setPadding(
+            session.panel.paddingLeft, session.panel.paddingTop,
+            session.panel.paddingRight, 0,
+        )
         scroll.addView(
             content,
             FrameLayout.LayoutParams(
@@ -15781,12 +15835,12 @@ class MainActivity : Activity() {
             // to the sheet edge instead of hard-clipping
             // above a dead band, worst for taller Persian
             // rows (2026-12-25).
-            clipToPadding = false
-            setPadding(0, 0, 0, dp(DesignTokens.Space.S2))
             addView(content)
         }
+        session.registerEndPaddedScroll(scroll)
         session.sheet.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         if (footer != null) {
+            session.registerEndPaddedFooter(footer)
             session.sheet.addView(
                 footer,
                 LinearLayout.LayoutParams(
@@ -15834,6 +15888,8 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(DesignTokens.Space.S2))
             addView(
                 body,
                 FrameLayout.LayoutParams(
