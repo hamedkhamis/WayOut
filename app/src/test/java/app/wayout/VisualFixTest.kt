@@ -466,4 +466,22 @@ class VisualFixTest {
         assertTrue(l10n.contains("approximate location, so the exit country"))
         assertFalse(l10n.contains("whatever WARP assigns"))
     }
+
+    @Test
+    fun entryProtocolIpPortIsOneListedRectangleNotSubtitle() {
+        val main = source("MainActivity.kt")
+        // Device screenshot 2026-12-28: the actual entry
+        // protocol, IP and port stood as a plain subtitle
+        // under the Session steps title. It is the first
+        // rectangle in the same list as the steps, styled
+        // as a step row with the entry icon chip, and the
+        // whole rectangle hides while no entry stands.
+        assertTrue(main.contains("private fun buildHistoryEntryRow(text: TextView): View"))
+        assertTrue(main.contains("val entryRow = buildHistoryEntryRow(entryText)"))
+        assertTrue(main.contains("addView(entryRow)"))
+        assertTrue(main.contains("stepIcon(StepKind.ENTRY)"))
+        assertTrue(main.contains("renderHistoryEntryLine(entryRow, entryText)"))
+        assertFalse(main.contains("historyEntryView"))
+        assertFalse(main.contains("entry line under the Session steps title"))
+    }
 }

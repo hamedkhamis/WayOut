@@ -348,7 +348,8 @@ class MainActivity : Activity() {
     // append new steps live and keep the list pinned to the newest.
     private var historySession: SheetSession? = null
     private var historyList: LinearLayout? = null
-    private var historyEntryView: TextView? = null
+    private var historyEntryRow: View? = null
+    private var historyEntryText: TextView? = null
     private var historyScroll: ScrollView? = null
     private var historyRendered: List<NarrationStep> = emptyList()
     // Auto-scroll state for the open sheet (user order
@@ -13214,19 +13215,24 @@ class MainActivity : Activity() {
         val session = SheetSession(DesignTokens.Component.SheetDefaultFraction, DesignTokens.Component.SheetFullscreenFraction)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(sheetTitle("Session steps"))
-        // The live actual entry under the title: protocol,
-        // IP and port as Engine reports them, hidden while
-        // no entry stands. updateOpenHistorySheet keeps it
-        // current on the refresh cadence.
-        val entryView = TextView(this).apply {
+        // The live actual entry is the first rectangle in
+        // the same list as the steps, never a subtitle
+        // under the title: protocol, IP and port as Engine
+        // reports them, hidden while no entry stands.
+        // updateOpenHistorySheet keeps it current on the
+        // refresh cadence. The steps keep their own nested
+        // list below it, so the window and auto-scroll
+        // logic counts step rows only.
+        val entryText = TextView(this).apply {
             gravity = Gravity.START
             textDirection = View.TEXT_DIRECTION_LTR
             textSize = DesignTokens.Type.Detail
-            setTextColor(palette.onSurfaceVariant)
-            setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S1))
-            visibility = View.GONE
+            typeface = rajdhaniSemiBold
+            setTextColor(palette.onSurface)
+            setLineSpacing(0f, 1.2f)
+            setPaddingRelative(dp(DesignTokens.Space.S1), 0, 0, 0)
         }
-        content.addView(entryView)
+        val entryRow = buildHistoryEntryRow(entryText)
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // Bottom reserve for the last row: the sheet's own bottom
@@ -13237,11 +13243,17 @@ class MainActivity : Activity() {
             // and the last row ends fully in view.
             setPadding(0, 0, 0, dp(DesignTokens.Space.S1))
         }
-        content.addView(list)
+        val listed = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(entryRow)
+            addView(list)
+        }
+        content.addView(listed)
         historySession = session
         historyList = list
-        historyEntryView = entryView
-        renderHistoryEntryLine(entryView)
+        historyEntryRow = entryRow
+        historyEntryText = entryText
+        renderHistoryEntryLine(entryRow, entryText)
         historyRendered = emptyList()
         // Registered before show: a failed show fires dismissal
         // bookkeeping at once, and a callback added after it
@@ -13251,7 +13263,8 @@ class MainActivity : Activity() {
             if (historySession === session) {
                 historySession = null
                 historyList = null
-                historyEntryView = null
+                historyEntryRow = null
+                historyEntryText = null
                 historyScroll = null
                 historyRendered = emptyList()
                 resetHistoryAutoScrollState()
@@ -13644,34 +13657,105 @@ class MainActivity : Activity() {
      * the same cadence that updates the pill.
      */
     /**
-     * The actual entry line under the Session steps title,
-     * straight from Engine: protocol, IP and port of the
-     * entry carrying traffic now, hidden while Engine
-     * reports none. The line is Latin jargon and digits,
-     * so it stands in an LTR isolate inside the sheet's
-     * own direction and never reverses in Persian.
+     * The actual entry rectangle, first in the Session
+     * steps list and styled as one of its step rows: the
+     * entry icon in its tinted chip, then protocol, IP
+     * and port. It is never a subtitle under the title.
+     * The row reads left to right in every language,
+     * because the line is Latin jargon and digits and
+     * must never reverse in Persian.
      */
-    private fun renderHistoryEntryLine(view: TextView) {
-        val line = Engine.entryStatusText()?.takeIf { it.isNotBlank() }
-        if (line == null) {
-            setVisibilityIfChanged(view, View.GONE)
-            return
+    private fun buildHistoryEntryRow(text: TextView): View {
+        val accent = stepAccent(StepKind.ENTRY)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(pctW(0.028f), pctH(0.009f), pctW(0.028f), pctH(0.009f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(DesignTokens.Radius.Card).toFloat()
+                setColor(alphaOf(palette.surfaceContainerHigh, if (darkMode) 0.55f else 0.75f))
+                setStroke(dp(1), alphaOf(accent, 0.28f))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 0, 0, pctH(0.007f)) }
+            visibility = View.GONE
         }
-        setRawTextIfChanged(view, "${BidiPolicy.LRI}$line${BidiPolicy.PDI}")
-        setVisibilityIfChanged(view, View.VISIBLE)
+        val chipSize = pctW(0.088f).coerceIn(dp(32), dp(44))
+        val glyphSize = pctW(0.05f).coerceIn(dp(18), dp(26))
+        row.addView(
+            FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(alphaOf(accent, 0.16f))
+                    setStroke(dp(1), alphaOf(accent, 0.45f))
+                }
+                addView(
+                    ImageView(this@MainActivity).apply {
+                        setImageResource(stepIcon(StepKind.ENTRY))
+                        setColorFilter(accent)
+                    },
+                    FrameLayout.LayoutParams(glyphSize, glyphSize, Gravity.CENTER),
+                )
+            },
+            LinearLayout.LayoutParams(chipSize, chipSize),
+        )
+        row.addView(
+            text,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        return row
+    }
+
+    /**
+     * Keeps the entry rectangle on the entry carrying
+     * traffic now, straight from Engine, and hides the
+     * whole rectangle while Engine reports none. Returns
+     * whether the rectangle appeared or vanished, so a
+     * pinned reader can be followed to the newest step
+     * after the list height changes.
+     */
+    private fun renderHistoryEntryLine(row: View, text: TextView): Boolean {
+        val line = Engine.entryStatusText()?.takeIf { it.isNotBlank() }
+        val wasVisible = row.visibility == View.VISIBLE
+        if (line == null) {
+            setVisibilityIfChanged(row, View.GONE)
+            return wasVisible
+        }
+        setRawTextIfChanged(text, "${BidiPolicy.LRI}$line${BidiPolicy.PDI}")
+        setVisibilityIfChanged(row, View.VISIBLE)
+        return !wasVisible
     }
 
     private fun updateOpenHistorySheet() {
         val list = historyList ?: return
         val session = historySession ?: return
         if (session.isDismissed) return
-        // The entry line updates on every pass, steps or
-        // no steps: the entry can change gateway, protocol
-        // or port without a narration step landing beside
-        // it, and a stale line would name a dead road.
-        historyEntryView?.let { renderHistoryEntryLine(it) }
+        // The entry rectangle updates on every pass, steps
+        // or no steps: the entry can change gateway,
+        // protocol or port without a narration step
+        // landing beside it, and a stale rectangle would
+        // name a dead road.
+        val entryRow = historyEntryRow
+        val entryText = historyEntryText
+        val entryToggled = if (entryRow != null && entryText != null) {
+            renderHistoryEntryLine(entryRow, entryText)
+        } else {
+            false
+        }
         val steps = Engine.narrationHistory
-        if (steps == historyRendered) return
+        if (steps == historyRendered) {
+            // The rectangle appearing or vanishing changes
+            // the list height under a pinned reader; follow
+            // the newest step again once it is measured.
+            if (entryToggled && historyPinned && !historyTouching) {
+                requestHistoryFollow()
+            }
+            return
+        }
         val shift = HistoryAutoScroll.windowShift(historyRendered, steps)
         if (shift != null &&
             (historyRendered.isEmpty() ||
