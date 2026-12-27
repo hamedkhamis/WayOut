@@ -15,7 +15,12 @@
 # note, no preamble, both nonempty and each within the app's
 # 12000-character per-language cap. A release can therefore
 # never ship with a stale badge, a stale download link, a
-# stale core claim, or a note the app would truncate.
+# stale core claim, a note the app would truncate, a
+# markdown table whose header, separator and body rows
+# disagree on column count (GitHub then shows the raw
+# separator text instead of a table, the screenshots
+# bug of 2026-12-21 and again 2026-12-27), or a README
+# missing its language flag links.
 #
 # VersionCode monotonicity against the previous release is
 # deliberately not checked here: nothing in the repo records
@@ -142,9 +147,78 @@ def shield_version(raw):
     return match.group(1).replace("--", "-")
 
 
+
+def table_cells(line):
+    # Cells of one markdown table row, honouring escaped
+    # pipes inside a cell. Leading and trailing pipes are
+    # framing, not empty cells.
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|") and not stripped.endswith("\|"):
+        stripped = stripped[:-1]
+    return re.split(r"(?<!\\)\|", stripped)
+
+
+def check_readme_tables(readme, text):
+    # Every markdown table: header, separator and each body
+    # row must agree on column count, or GitHub refuses the
+    # table and prints the separator raw. Fenced code is not
+    # a table. HTML tables (the Persian README) carry no
+    # separator row and are left to their own markup.
+    lines = text.split("\n")
+    in_fence = False
+    index = 0
+    tables = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            index += 1
+            continue
+        is_separator = (
+            not in_fence
+            and "|" in line and "---" in line
+            and re.fullmatch(r"\|?[\s:|-]+\|?", line.strip()) is not None
+        )
+        if not is_separator:
+            index += 1
+            continue
+        tables += 1
+        separator_at = index + 1
+        columns = len(table_cells(line))
+        if index == 0 or "|" not in lines[index - 1]:
+            fail(f"{readme} line {separator_at}: table separator with no header row above it")
+        header = len(table_cells(lines[index - 1]))
+        if header != columns:
+            fail(
+                f"{readme} line {separator_at}: table separator has "
+                f"{columns} columns but its header has {header}"
+            )
+        index += 1
+        while index < len(lines) and lines[index].strip().startswith("|"):
+            body = len(table_cells(lines[index]))
+            if body != columns:
+                fail(
+                    f"{readme} line {index + 1}: table row has {body} "
+                    f"columns but its separator has {columns}"
+                )
+            index += 1
+    return tables
+
 # Section 4: README agreement, same checks for all four files.
 for readme in ("README.md", "README.fa.md", "README.zh-CN.md", "README.ru.md"):
     text = read_text(readme)
+
+    # Language flag links and table shape: the two losses a
+    # stale README copy once reintroduced silently.
+    for flag_link in ("[English 🇬🇧](README.md)",
+                      "[简体中文 🇨🇳](README.zh-CN.md)",
+                      "[Русский 🇷🇺](README.ru.md)",
+                      "docs/lion-and-sun-flag.svg"):
+        if flag_link not in text:
+            fail(f"{readme} is missing its language flag link {flag_link}")
+    tables = check_readme_tables(readme, text)
 
     # Every release tag link must name the code version.
     tags = re.findall(r"releases/tag/(v[^\s)\"']+)", text)
@@ -233,7 +307,8 @@ for readme in ("README.md", "README.fa.md", "README.zh-CN.md", "README.ru.md"):
 
     print(
         f"{readme} agrees: {wanted}, download badge and alt, "
-        "fingerprint printed, core versions pinned"
+        "fingerprint printed, core versions pinned, "
+        f"flags present, {tables} tables well formed"
     )
 
 # Two release notes (user order, 2026-12-19): exactly one

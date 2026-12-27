@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](README.md) · [<img src="docs/lion-and-sun-flag.svg" width="22" alt="Lion and sun flag"> پارسی](README.fa.md) · [简体中文](README.zh-CN.md) · [Русский](README.ru.md)
+[English 🇬🇧](README.md) · [<img src="docs/lion-and-sun-flag.svg" width="22" alt="Lion and sun flag"> پارسی](README.fa.md) · [简体中文 🇨🇳](README.zh-CN.md) · [Русский 🇷🇺](README.ru.md)
 
 <img src="docs/icon.png" width="128" alt="WayOut icon">
 
@@ -74,7 +74,7 @@ release.
 ## <a id="screenshots"></a>📸 Screenshots
 
 | Dark | Light | AMOLED | پارسی |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+|:---:|:---:|:---:|:---|
 | <img src="docs/screenshots/01-main-dark.png" width="200"> | <img src="docs/screenshots/02-main-light.png" width="200"> | <img src="docs/screenshots/03-main-amoled.png" width="200"> | <img src="docs/screenshots/04-main-persian.png" width="200"> |
 
 | Exit country | IP cleanness | Speed test | Session steps |
