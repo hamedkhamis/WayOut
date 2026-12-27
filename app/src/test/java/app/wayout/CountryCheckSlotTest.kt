@@ -66,14 +66,19 @@ class CountryCheckSlotTest {
     @Test
     fun everySheetRowCarriesTheCheck() {
         val sheet = sheet()
-        // Eight call sites plus the helper definition:
-        // Saved body row, Saved header, Subscriptions
-        // header, single config row, subscription card
-        // header, whole subscription row, contained config
-        // row, and countryRow itself, which serves
-        // Automatic and every country.
+        // Ten call sites plus the helper definition:
+        // WARP-only preferred protocol row, WARP-only
+        // header, Saved body row, Saved header,
+        // Subscriptions header, single config row,
+        // subscription card header, whole subscription
+        // row, contained config row, and countryRow
+        // itself, which serves Automatic and every
+        // country. The two WARP-only sites arrived with
+        // the unchained entry; every new sheet row
+        // carries the same check slot, never a second
+        // glyph road.
         assertEquals(
-            9,
+            11,
             Regex("""selectedCheckSlot\(""").findAll(sheet).count(),
         )
         // The Subscriptions header check toggles between

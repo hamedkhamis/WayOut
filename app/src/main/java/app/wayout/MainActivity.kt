@@ -12825,6 +12825,13 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 minimumHeight = dp(DesignTokens.Component.MinTouchDp)
+                minimumWidth = 0
+                // Real horizontal padding inside the pill: without
+                // it the glyph sat on the pill edge and the label
+                // filled the rest, so the three pills read as
+                // overlapping slabs instead of centered buttons
+                // (device screenshot 2026-12-28).
+                setPadding(dp(DesignTokens.Space.S2), 0, dp(DesignTokens.Space.S2), 0)
                 val states = StateListDrawable()
                 if (filled) {
                     states.addState(intArrayOf(android.R.attr.state_pressed), rounded(palette.primaryPressed, DesignTokens.Radius.Full))
@@ -12853,7 +12860,14 @@ class MainActivity : Activity() {
                     typeface = rajdhaniSemiBold
                     setTextColor(tint)
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                // Wrap, never weight: a weighted label inside a
+                // weighted button makes the button claim room
+                // beyond its third of the row. Glyph plus label
+                // center as one group inside the pill.
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
             )
             return button
         }
@@ -12940,7 +12954,20 @@ class MainActivity : Activity() {
         )
         buttons.addView(add, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         session.registerEndPaddedFooter(buttons)
-        sheet.addView(buttons)
+        // MATCH_PARENT, like every other button row in the app
+        // (announcement, update, VPN settings, speed tiles all
+        // pin their row full width). Added bare, the row wrapped
+        // its content, and three weighted children inside a
+        // wrap-content row measured wider than the sheet inner
+        // width and drew over each other (device screenshot
+        // 2026-12-28: Paste, Scan and Add overlapping).
+        sheet.addView(
+            buttons,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         session.show()
     }
 

@@ -428,5 +428,14 @@ class VisualFixTest {
         // DNS feeding the hijack stand untouched.
         assertTrue(main.contains("Manual bypass"))
         assertTrue(source("WayOutVpnService.kt").contains("addDnsServer(TUN_DNS)"))
+        // Add-subscription button row (device screenshot
+        // 2026-12-28): Paste, Scan and Add drew over each
+        // other because the row was added bare, wrapping its
+        // content around three weighted children. The row
+        // stands MATCH_PARENT like every other button row,
+        // and the label inside each pill wraps instead of
+        // claiming weight beyond its third.
+        assertTrue(main.contains("sheet.addView(\n            buttons,"))
+        assertFalse(main.contains("sheet.addView(buttons)"))
     }
 }
