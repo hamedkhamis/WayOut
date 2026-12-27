@@ -328,20 +328,47 @@ object CoreManager {
         }
     }
 
+    /**
+     * WARP-only serving: the entry itself is the exit, so the
+     * serving config carries no exit outbound at all. Its one
+     * proxy outbound is a SOCKS dial to the Aether entry under
+     * the same "proxy" tag every routing and DNS rule already
+     * names, and DNS, routing, manual bypass and LAN sharing
+     * ride exactly as in the chained shape. Same lifecycle,
+     * fallback shapes and rollback as [startServing].
+     */
+    internal fun startServingWarpOnly(
+        routingEnabled: Boolean, reason: String = "unspecified",
+    ): ServingStartResult {
+        lifecycleLock.lock()
+        try {
+            return startServingLocked(emptyList(), routingEnabled, reason, warpOnly = true)
+        } finally {
+            lifecycleLock.unlock()
+        }
+    }
+
     private fun startServingLocked(
         awake: List<ProxyCandidate>, routingEnabled: Boolean, reason: String,
+        warpOnly: Boolean = false,
     ): ServingStartResult {
         val callerFn = LivingLog.callerName(1)
         // Snapshot first: the caller's list can move under us,
         // and no awake.first() below may throw on a list that
         // emptied after the config built.
         val snapshot = awake.toList()
-        val activeName = snapshot.firstOrNull()?.name ?: run {
+        // WARP-only serves the entry itself; there is no
+        // candidate to name and none is required.
+        val activeName = if (warpOnly) {
+            "WARP"
+        } else {
+            snapshot.firstOrNull()?.name ?: run {
             LivingLog.log(
                 "CHAIN", "serving start refused, no candidate",
                 mapOf("reason" to reason, "callerFn" to callerFn),
             )
-            return ServingStartResult(false)
+                return ServingStartResult(false)
+            }
         }
         LivingLog.log(
             "CHAIN", "serving start requested",
@@ -382,7 +409,7 @@ object CoreManager {
         // never an exception escaping beside a serving core:
         // the previous exit is untouched either way.
         var firstBuild = runCatching {
-            servingConfig(snapshot, routingActive, includeLan = true)
+            servingConfig(snapshot, routingActive, includeLan = true, warpOnly = warpOnly)
         }.getOrElse { e ->
             LivingLog.log(
                 "CHAIN", "serving config build threw, previous exit untouched",
@@ -432,7 +459,7 @@ object CoreManager {
                 mapOf("lanPort" to firstBuild.lanPort.toString(), "reason" to reason),
             )
             runCatching {
-                servingConfig(snapshot, routingActive, includeLan = false)
+                servingConfig(snapshot, routingActive, includeLan = false, warpOnly = warpOnly)
             }.getOrNull()?.let { noLan ->
                 firstBuild = noLan
                 logConfigShape("serving-no-lan-port-held", noLan.text)
@@ -492,6 +519,7 @@ object CoreManager {
                         snapshot, shape.routing, includeLan = shape.lan,
                         includeManualGeo = shape.manualGeo,
                         includeManualBypass = shape.manualBypass,
+                        warpOnly = warpOnly,
                     )
                 }.getOrElse { e ->
                     LivingLog.log(
@@ -525,7 +553,7 @@ object CoreManager {
                     if (shapeIndex == 0) "serving started" else "serving started on fallback shape",
                     mapOf(
                         "serving" to activeName,
-                        "awake" to snapshot.joinToString(", ") { it.name },
+                        "awake" to if (warpOnly) "WARP" else snapshot.joinToString(", ") { it.name },
                         "socks" to SOCKS_PORT.toString(),
                         "shape" to shape.label,
                         "routing" to shape.routing.toString(),
@@ -2369,6 +2397,7 @@ object CoreManager {
         awake: List<ProxyCandidate>, routingActive: Boolean, includeLan: Boolean,
         includeManualGeo: Boolean = routingActive,
         includeManualBypass: Boolean = true,
+        warpOnly: Boolean = false,
     ): ServingBuild? {
         // One serving outbound: the active config, first in the awake
         // set's serving order. PattNG serves one profile, never a
@@ -2384,14 +2413,24 @@ object CoreManager {
         // unqualified ("least load: no qualified outbound", user log
         // 2026-12-11), while the heartbeat still answers. Catch-all
         // and DNS-module rules name proxy-0 directly.
-        val active = awake.firstOrNull() ?: return null
-        val builtActive = OutboundBuilder.buildOutboundChecked(active, tag = "proxy")
-        val activeOutbound = builtActive.outbound ?: run {
-            LivingLog.log(
-                "CHAIN", "serving candidate rejected, outbound not built",
-                mapOf("name" to active.name, "reason" to (builtActive.rejectReason ?: "unknown")),
-            )
-            return null
+        // WARP-only: no exit config stands behind the entry.
+        // The proxy outbound is the Aether SOCKS itself under
+        // the "proxy" tag, so catch-all, DNS-module and
+        // routing rules name it exactly as they name a chained
+        // exit, and traffic leaves from WARP alone.
+        val active = awake.firstOrNull()
+        val activeOutbound = if (warpOnly) {
+            aetherOutbound(tag = "proxy")
+        } else {
+            val candidate = active ?: return null
+            val builtActive = OutboundBuilder.buildOutboundChecked(candidate, tag = "proxy")
+            builtActive.outbound ?: run {
+                LivingLog.log(
+                    "CHAIN", "serving candidate rejected, outbound not built",
+                    mapOf("name" to candidate.name, "reason" to (builtActive.rejectReason ?: "unknown")),
+                )
+                return null
+            }
         }
         // Manual bypass (ManualRouting), re-read from Engine
         // at every serving build: an exit switch, a reconnect
@@ -2440,7 +2479,10 @@ object CoreManager {
         // direct and block always present, dns-out appended.
         val outbounds = buildJsonArray {
             add(activeOutbound)
-            add(aetherOutbound())
+            // Chained serving dials its exit through the entry
+            // outbound; WARP-only already is that outbound, so
+            // no second hop stands beside it.
+            if (!warpOnly) add(aetherOutbound())
             add(RoutingRules.directOutbound())
             add(RoutingRules.blockOutbound())
             add(DnsConfig.dnsOutbound())
@@ -2449,7 +2491,7 @@ object CoreManager {
         var lanPortUsed = 0
         var lanWanted = false
         val json = buildJsonObject {
-            put("remarks", active.name)
+            put("remarks", if (warpOnly) "WARP" else active?.name ?: "WARP")
             put("stats", buildJsonObject { })
             put(
                 "log",
@@ -2811,11 +2853,14 @@ object CoreManager {
         )
     }
 
-    private fun aetherOutbound(includeMux: Boolean = true) = buildJsonObject {
+    private fun aetherOutbound(
+        includeMux: Boolean = true, tag: String = "proxy-proxy-1",
+    ) = buildJsonObject {
         // PattNG chain hop shape: tag proxy-<resolvedTag>-<index>,
         // socks settings flat, streamSettings network tcp, mux
-        // forced off. Speedtest trimming removes mux.
-        put("tag", "proxy-proxy-1")
+        // forced off. Speedtest trimming removes mux. WARP-only
+        // serving reuses the same shape under the "proxy" tag.
+        put("tag", tag)
         put("protocol", "socks")
         put(
             "settings",

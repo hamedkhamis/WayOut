@@ -71,22 +71,47 @@ package app.wayout.engine
  */
 object GhostEntryGuard {
 
-    /** Exact spawn identity. Peer null means scan-selected or unknown. */
+    /**
+     * Exact spawn identity. Peer null means scan-selected or
+     * unknown. [family] is the spawn's --ip road ("both",
+     * "v4" or "v6"), never the gateway's own family: a
+     * both-family spawn that selected an IPv6 gateway is
+     * still the both combination, so a capture taken before
+     * the gateway line and one taken after are the same
+     * combination. WireGuard carries empty [sni] and
+     * [fingerprint]: it has no ClientHello name or shape,
+     * and inventing one would condemn a name that never ran.
+     */
     data class Combination(
         val carrier: String,
         val sni: String,
         val fingerprint: String,
         val peer: String?,
         val pinnedPeer: Boolean,
+        val family: String = "both",
     ) {
-        val nameKey: Triple<String, String, String>
-            get() = Triple(carrier, sni, fingerprint)
+        val nameKey: NameKey
+            get() = NameKey(carrier, sni, fingerprint, family)
     }
+
+    /**
+     * Condemned-name identity, family included: a ghost on
+     * the both road condemns that name on both only, so the
+     * forced v4 and v6 roads and WireGuard v6 then v4 stay
+     * open as the escape; a ghost on a forced road condemns
+     * only that family, never the other family or both.
+     */
+    data class NameKey(
+        val carrier: String,
+        val sni: String,
+        val fingerprint: String,
+        val family: String = "both",
+    )
 
     data class Avoidance(
         val exact: Set<Combination> = emptySet(),
         val condemnedPeers: Set<Pair<String, String>> = emptySet(),
-        val condemnedNames: Set<Triple<String, String, String>> = emptySet(),
+        val condemnedNames: Set<NameKey> = emptySet(),
     ) {
         val isEmpty: Boolean
             get() = exact.isEmpty() && condemnedPeers.isEmpty() &&
@@ -515,13 +540,20 @@ object GhostEntryGuard {
         }
     }
 
-    /** A planned combination may run unless its name is condemned. */
+    /**
+     * A planned combination may run unless its name, on
+     * this family road, is condemned. Family defaults to
+     * both, the pre-forced-family road, so old callers keep
+     * their exact meaning.
+     */
     fun planAllowed(
         avoidance: Avoidance,
         carrier: String,
         sni: String,
         fingerprint: String,
-    ): Boolean = Triple(carrier, sni, fingerprint) !in avoidance.condemnedNames
+        family: String = "both",
+    ): Boolean =
+        NameKey(carrier, sni, fingerprint, family) !in avoidance.condemnedNames
 
     /** Proven peers still allowed to pin for this carrier. */
     fun allowedPeers(
@@ -566,7 +598,7 @@ object GhostEntryGuard {
      */
     fun isCloudflareRoadJam(avoidance: Avoidance, condemnations: Int): Boolean =
         condemnations >= MAX_CONDEMNATIONS_PER_INCIDENT &&
-            avoidance.condemnedNames.map { it.first }.distinct().size >= 2
+            avoidance.condemnedNames.map { it.carrier }.distinct().size >= 2
 
     fun roadClass(
         verdict: Verdict,
@@ -634,6 +666,14 @@ object GhostEntryGuard {
     // separation is structural: a ghost on h2 teaches nothing about
     // h3 memory, and the reverse. Demotion removes a lead, never a
     // proven peer, and decay plus RX proof restore standing.
+    /** Persistent record identity: name, family and peer. */
+    data class MemoryKey(
+        val sni: String,
+        val fingerprint: String,
+        val peer: String?,
+        val family: String = "both",
+    )
+
     data class MemoryEvidence(
         val sni: String,
         val fingerprint: String,
@@ -641,10 +681,11 @@ object GhostEntryGuard {
         val incidents: Int,
         val nameIncidents: Int,
         val lastGhostAtMs: Long,
+        val family: String = "both",
     ) {
-        /** Exact record key: name plus peer, null peer name-only. */
-        val key: Triple<String, String, String?>
-            get() = Triple(sni, fingerprint, peer)
+        /** Exact record key: name, family and peer, null peer name-only. */
+        val key: MemoryKey
+            get() = MemoryKey(sni, fingerprint, peer, family)
 
         private fun decayed(count: Int, nowMs: Long): Int {
             if (lastGhostAtMs <= 0L || nowMs <= lastGhostAtMs) return count
@@ -689,8 +730,10 @@ object GhostEntryGuard {
             proofSni: String,
             proofFingerprint: String,
             proofPeer: String?,
+            proofFamily: String = "both",
         ): MemoryEvidence? =
             if (sni == proofSni && fingerprint == proofFingerprint &&
+                family == proofFamily &&
                 (peer == null || peer == proofPeer)
             ) {
                 null
@@ -715,17 +758,21 @@ object GhostEntryGuard {
                 nowMs: Long,
             ): List<MemoryEvidence> {
                 val nameBase = records
-                    .filter { it.sni == combo.sni && it.fingerprint == combo.fingerprint }
+                    .filter {
+                        it.sni == combo.sni && it.fingerprint == combo.fingerprint &&
+                            it.family == combo.family
+                    }
                     .maxOfOrNull { it.effectiveNameIncidents(nowMs) } ?: 0
                 val nameIncidents = minOf(nameBase + 1, MAX_MEMORY_INCIDENTS)
                 val exact = records.firstOrNull {
                     it.sni == combo.sni && it.fingerprint == combo.fingerprint &&
-                        it.peer == combo.peer
+                        it.family == combo.family && it.peer == combo.peer
                 }
                 val recorded = MemoryEvidence(
                     sni = combo.sni,
                     fingerprint = combo.fingerprint,
                     peer = combo.peer,
+                    family = combo.family,
                     incidents = minOf(
                         (exact?.effectiveIncidents(nowMs) ?: 0) + 1,
                         MAX_MEMORY_INCIDENTS,
@@ -737,7 +784,8 @@ object GhostEntryGuard {
                     when {
                         old.key == recorded.key -> null
                         old.sni == combo.sni &&
-                            old.fingerprint == combo.fingerprint ->
+                            old.fingerprint == combo.fingerprint &&
+                            old.family == combo.family ->
                             old.copy(
                                 nameIncidents = maxOf(
                                     old.effectiveNameIncidents(nowMs),
@@ -761,7 +809,11 @@ object GhostEntryGuard {
                 nowMs: Long,
             ): MemoryEvidence =
                 recordGhost(listOfNotNull(old), combo, nowMs)
-                    .first { it.key == Triple(combo.sni, combo.fingerprint, combo.peer) }
+                    .first {
+                        it.key == MemoryKey(
+                            combo.sni, combo.fingerprint, combo.peer, combo.family,
+                        )
+                    }
 
             /**
              * Bound the list: fully decayed records evict
@@ -773,7 +825,7 @@ object GhostEntryGuard {
             fun boundRecords(
                 records: List<MemoryEvidence>,
                 nowMs: Long,
-                keep: Triple<String, String, String?>? = null,
+                keep: MemoryKey? = null,
             ): List<MemoryEvidence> {
                 val deduped = records
                     .groupBy { it.key }
@@ -823,18 +875,22 @@ object GhostEntryGuard {
         sni: String,
         fingerprint: String,
         peer: String?,
+        family: String = "both",
     ): MemoryEvidence? = records.firstOrNull {
-        it.sni == sni && it.fingerprint == fingerprint && it.peer == peer
+        it.sni == sni && it.fingerprint == fingerprint &&
+            it.family == family && it.peer == peer
     }
 
-    /** Name demotion for one SNI and fingerprint, any peer. */
+    /** Name demotion for one SNI and fingerprint on one family road, any peer. */
     fun nameDemoted(
         records: List<MemoryEvidence>,
         sni: String,
         fingerprint: String,
         nowMs: Long,
+        family: String = "both",
     ): Boolean = records.any {
-        it.sni == sni && it.fingerprint == fingerprint && it.nameDemoted(nowMs)
+        it.sni == sni && it.fingerprint == fingerprint &&
+            it.family == family && it.nameDemoted(nowMs)
     }
 
     /**
@@ -848,7 +904,9 @@ object GhostEntryGuard {
         records: List<MemoryEvidence>,
         sni: String,
         nowMs: Long,
-    ): Boolean = records.any { it.sni == sni && it.nameDemoted(nowMs) }
+    ): Boolean = sni.isNotEmpty() && records.any {
+        it.sni == sni && it.family == "both" && it.nameDemoted(nowMs)
+    }
 
     /** Peers demoted from the pinned lead under any name. */
     fun demotedPeers(
@@ -887,7 +945,8 @@ object GhostEntryGuard {
         sni: String,
         fingerprint: String,
         peer: String?,
+        family: String = "both",
     ): List<MemoryEvidence> = records.mapNotNull {
-        it.clearedByRx(sni, fingerprint, peer)
+        it.clearedByRx(sni, fingerprint, peer, family)
     }
 }

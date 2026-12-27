@@ -3,8 +3,12 @@
 package app.wayout.engine
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import java.io.File
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -202,7 +206,63 @@ object AetherSupervisor {
      * post 272 (2026-12-17) confirms both roads still work; a new h2
      * method is held in reserve, not shipped here.
      */
-    enum class Carrier(val type: String) { H2("h2"), H3_STUN("h3-stun") }
+    enum class Carrier(val type: String) {
+        H2("h2"), H3_STUN("h3-stun"), WG("wg"),
+    }
+
+    /**
+     * The spawn's --ip road. BOTH is the standing MASQUE
+     * lead, unchanged: the core picks the family that
+     * answers. V4 and V6 are the forced roads tried only
+     * after the both lead and quick rotation, and the only
+     * roads WireGuard runs (v6 first, then v4). The flag is
+     * Aether's own --ip value, verbatim.
+     */
+    enum class IpFamily(val flag: String) {
+        BOTH("both"), V4("v4"), V6("v6"),
+    }
+
+    /**
+     * What the running entry actually is, for display:
+     * protocol label ("MASQUE h2", "MASQUE h3" or
+     * "WireGuard"), the gateway this spawn selected or was
+     * pinned to (empty IP and port 0 until the core names
+     * one), and the
+     * family that gateway actually is. A both-family spawn
+     * whose gateway is IPv6 reports V6 here, while its
+     * ghost combination still names the both road it was
+     * spawned on; before any gateway is known the family
+     * is the spawn's own --ip road.
+     */
+    data class EntryStatus(
+        val protocolLabel: String,
+        val gatewayIp: String,
+        val gatewayPort: Int,
+        val family: IpFamily,
+    )
+
+    /**
+     * The actual running spawn's status, or null when no
+     * Aether process stands. Read from the spawn itself,
+     * never from remembered or preferred state, so a
+     * fallback road reports itself honestly.
+     */
+    fun entryStatus(): EntryStatus? {
+        if (!isRunning()) return null
+        val spawn = currentSpawn ?: return null
+        val gateway = spawn.gatewayEndpoint ?: spawn.pinnedPeer
+        val endpoint = gateway?.let { endpointOf(it) }
+        return EntryStatus(
+            protocolLabel = when (spawn.carrier) {
+                Carrier.H2 -> "MASQUE h2"
+                Carrier.H3_STUN -> "MASQUE h3"
+                Carrier.WG -> "WireGuard"
+            },
+            gatewayIp = endpoint?.host ?: "",
+            gatewayPort = endpoint?.port ?: 0,
+            family = endpoint?.let { familyOfHost(it.host) } ?: spawn.family,
+        )
+    }
 
     /**
      * Lead-attempt budget when evidence is positive. Healthy
@@ -218,6 +278,17 @@ object AetherSupervisor {
      * above: 12 s with no candidate, 45 s with no evidence.
      */
     private const val LEAD_ATTEMPT_BUDGET_MS = 60_000L
+
+    /**
+     * Preferred-WireGuard attempt cap. A user-preferred
+     * carrier leads, but preference must not slow the
+     * fallback: each preferred WG spawn is capped here,
+     * the same 45 s the no-evidence window already gives a
+     * silent attempt, and the existing evidence cuts end
+     * it sooner. No preferred attempt ever burns the full
+     * 120 s deep budget before the other roads get a turn.
+     */
+    private const val WG_PREFERRED_BUDGET_MS = 45_000L
 
     /**
      * Selected-gateway dial corpse window: Aether's own
@@ -260,14 +331,23 @@ object AetherSupervisor {
             nowMs - dialStartedAtMs >= SELECTED_DIAL_TLS_MS
     }
 
-    /** One planned rotation attempt; peers ride only a carrier's first plan. */
+    /**
+     * One planned rotation attempt. MASQUE plans carry a
+     * fingerprint and SNI; WireGuard plans carry neither
+     * (null here, empty strings in the ghost combination),
+     * because WG has no ClientHello to shape. [family] is
+     * the --ip road: both for the standing lead, quick and
+     * deep MASQUE rotation, forced v4 or v6 after it, and
+     * v6 then v4 for WireGuard.
+     */
     private class AttemptPlan(
         val carrier: Carrier,
-        val fingerprint: AetherFingerprint,
-        val sni: String,
+        val fingerprint: AetherFingerprint?,
+        val sni: String?,
         val pass: Int,
         val peers: List<String>,
         val budgetMs: Long,
+        val family: IpFamily = IpFamily.BOTH,
     )
 
     private val SOCKS_GREETING = byteArrayOf(0x05, 0x01, 0x00)
@@ -434,6 +514,7 @@ object AetherSupervisor {
         val sni: String? = null,
         val fingerprint: AetherFingerprint? = null,
         val pinnedPeer: String? = null,
+        val family: IpFamily = IpFamily.BOTH,
     ) {
         // Greeting accepted by the start loop. Before it,
         // a condemned gateway is the greeting rejection's
@@ -514,12 +595,14 @@ object AetherSupervisor {
     private class PendingWinner(
         val workDir: File,
         val key: String,
-        val fingerprint: AetherFingerprint,
-        val sni: String,
+        // Null on WireGuard: no SNI or fingerprint ran.
+        val fingerprint: AetherFingerprint?,
+        val sni: String?,
         val gateway: String?,
         val carrier: Carrier,
         val spawnGen: Int,
         var baselineRx: Long,
+        val family: IpFamily = IpFamily.BOTH,
     )
 
     private val pendingLock = Any()
@@ -579,7 +662,12 @@ object AetherSupervisor {
         pendingWinner = null
         LivingLog.log(
             "ENTRY", "pending winner discarded, spawn or network moved",
-            mapOf("sni" to pending.sni, "fingerprint" to pending.fingerprint.type),
+            mapOf(
+                "sni" to (pending.sni ?: ""),
+                "fingerprint" to (pending.fingerprint?.type ?: ""),
+                "carrier" to pending.carrier.type,
+                "family" to pending.family.flag,
+            ),
         )
         return false
     }
@@ -607,20 +695,21 @@ object AetherSupervisor {
         if (gatewayMoved) {
             LivingLog.log(
                 "ENTRY", "gateway moved since greeting, peer not credited",
-                mapOf("sni" to pending.sni),
+                mapOf("sni" to (pending.sni ?: "")),
             )
         }
         saveLearned(
             pending.workDir, pending.key, pending.fingerprint,
             pending.sni, if (gatewayMoved) null else pending.gateway,
-            pending.carrier,
+            pending.carrier, pending.family,
         )
         LivingLog.log(
             "ENTRY", "pending winner committed after received bytes",
             mapOf(
-                "sni" to pending.sni,
+                "sni" to (pending.sni ?: ""),
                 "carrier" to pending.carrier.type,
-                "fingerprint" to pending.fingerprint.type,
+                "family" to pending.family.flag,
+                "fingerprint" to (pending.fingerprint?.type ?: ""),
                 "rxDelta" to delta.toString(),
                 "rxGate" to RX_GATE_BYTES.toString(),
                 "rxSource" to source,
@@ -635,8 +724,10 @@ object AetherSupervisor {
             LivingLog.log(
                 "ENTRY", "pending winner discarded",
                 mapOf(
-                    "reason" to reason, "sni" to pending.sni,
-                    "fingerprint" to pending.fingerprint.type,
+                    "reason" to reason, "sni" to (pending.sni ?: ""),
+                    "fingerprint" to (pending.fingerprint?.type ?: ""),
+                    "carrier" to pending.carrier.type,
+                    "family" to pending.family.flag,
                 ),
             )
         }
@@ -664,17 +755,18 @@ object AetherSupervisor {
      */
     fun currentCombination(): GhostEntryGuard.Combination? {
         val carrier = runningCarrier ?: return null
-        val sni = runningSni ?: return null
-        val fingerprint = runningFingerprint ?: return null
         if (!isRunning()) return null
         val gateway = currentSpawn?.gatewayEndpoint ?: runningPinnedPeer
         return GhostEntryGuard.Combination(
             carrier = carrier.type,
-            sni = sni,
-            fingerprint = fingerprint.type,
+            // WireGuard ran no SNI or fingerprint: empty
+            // strings name that honestly in the combination.
+            sni = runningSni ?: "",
+            fingerprint = runningFingerprint?.type ?: "",
             peer = gateway?.let { canonicalGateway(it) ?: it },
             pinnedPeer = runningPinnedPeer != null &&
                 (gateway == null || canonicalGateway(gateway) == canonicalGateway(runningPinnedPeer!!)),
+            family = runningFamily.flag,
         )
     }
 
@@ -696,16 +788,19 @@ object AetherSupervisor {
         val winner = carrier?.let { learned.winnerFor(it) }
         val ghosts = carrier?.let { learned.ghostsFor(it) } ?: emptyList()
         val now = System.currentTimeMillis()
-        val lead = winner != null && winner.sni == combo.sni &&
-            winner.fingerprint.type == combo.fingerprint &&
+        val lead = winner != null && (winner.sni ?: "") == combo.sni &&
+            (winner.fingerprint?.type ?: "") == combo.fingerprint &&
             (combo.peer == null || combo.peer in winner.peers)
         // Exact record for this combination, and the name
         // evidence across every peer record of the name.
         val ghost = GhostEntryGuard.memoryRecord(
-            ghosts, combo.sni, combo.fingerprint, combo.peer,
+            ghosts, combo.sni, combo.fingerprint, combo.peer, combo.family,
         )
         val ghostNameIncidents = ghosts
-            .filter { it.sni == combo.sni && it.fingerprint == combo.fingerprint }
+            .filter {
+                it.sni == combo.sni && it.fingerprint == combo.fingerprint &&
+                    it.family == combo.family
+            }
             .maxOfOrNull { it.effectiveNameIncidents(now) } ?: 0
         return mapOf(
             "memLead" to lead.toString(),
@@ -722,7 +817,7 @@ object AetherSupervisor {
             "memDemoted" to (
                 (ghost?.peerDemoted(now) ?: false) ||
                     GhostEntryGuard.nameDemoted(
-                        ghosts, combo.sni, combo.fingerprint, now,
+                        ghosts, combo.sni, combo.fingerprint, now, combo.family,
                     )
                 ).toString(),
             "ghostAgeMs" to if (ghost != null && ghost.lastGhostAtMs > 0L) {
@@ -756,26 +851,42 @@ object AetherSupervisor {
      * sent" phrase is used so the hunt banner (which mentions
      * connect-ip in passing) cannot match it.
      */
-    private fun stageOf(line: String): String? = when {
-        line.contains("no masque identity found; provisioning") -> "Provisioning WARP identity"
-        line.contains("enrolling MASQUE key") || line.contains("key enrollment") -> "Enrolling MASQUE key"
-        line.contains("registration") -> "Registering with Cloudflare"
-        line.contains("enabling warp") -> "Enabling WARP"
-        line.contains("identity ready") ||
-            line.contains("loaded existing masque identity") ||
-            line.contains("provisioned and saved new masque identity") -> "Identity ready"
-        line.contains("hunting for a working MASQUE gateway") ||
-            line.contains("rescanning") ||
-            line.contains("scanning fresh") -> "Hunting for a working gateway"
-        line.contains("connect-ip request sent") -> "Opening the tunnel"
-        line.contains("validating data-plane") -> "Validating tunnel"
-        line.contains("selected MASQUE gateway") ||
-            line.contains("using cloudflare edge") ||
-            line.contains("connecting tcp to") ||
-            line.contains("cached gateway") ||
-            line.contains("retrying last known-good gateway") ||
-            line.contains("verifying cached gateway") -> "Connecting to gateway"
-        else -> null
+    private fun stageOf(line: String): String? {
+        val lower = line.lowercase()
+        val wireGuard = lower.contains("wireguard") || lower.contains(" wg ") ||
+            lower.startsWith("wg ")
+        return when {
+            line.contains("no masque identity found; provisioning") ||
+                (wireGuard && lower.contains("provisioning")) ->
+                "Provisioning WARP identity"
+            line.contains("enrolling MASQUE key") || line.contains("key enrollment") ->
+                "Enrolling MASQUE key"
+            line.contains("registration") -> "Registering with Cloudflare"
+            line.contains("enabling warp") -> "Enabling WARP"
+            line.contains("identity ready") ||
+                line.contains("loaded existing masque identity") ||
+                line.contains("provisioned and saved new masque identity") ||
+                (wireGuard && lower.contains("identity ready")) -> "Identity ready"
+            wireGuard && (lower.contains("hunting") || lower.contains("scanning") ||
+                lower.contains("searching") || lower.contains("ironclad")) ->
+                "Trying WireGuard"
+            line.contains("hunting for a working MASQUE gateway") ||
+                line.contains("rescanning") ||
+                line.contains("scanning fresh") -> "Hunting for a working gateway"
+            line.contains("connect-ip request sent") ||
+                (wireGuard && lower.contains("handshake")) -> "Opening the tunnel"
+            line.contains("validating data-plane") ||
+                (wireGuard && lower.contains("validat")) -> "Validating tunnel"
+            line.contains("selected MASQUE gateway") ||
+                (wireGuard && lower.contains("selected") &&
+                    (lower.contains("endpoint") || lower.contains("gateway"))) ||
+                line.contains("using cloudflare edge") ||
+                line.contains("connecting tcp to") ||
+                line.contains("cached gateway") ||
+                line.contains("retrying last known-good gateway") ||
+                line.contains("verifying cached gateway") -> "Connecting to gateway"
+            else -> null
+        }
     }
 
     /**
@@ -797,7 +908,10 @@ object AetherSupervisor {
     // an IPv6 winner, which is exactly the MCI road Patt's post
     // 266 says is open (masque-h2 IPv6), so it never entered the
     // proven peer list.
-    private val gatewayReg = Regex("""(?:selected MASQUE gateway|using cloudflare edge) (\S+)""")
+    private val gatewayReg = Regex(
+        """(?:selected MASQUE gateway|selected WireGuard (?:endpoint|gateway):?|using cloudflare edge) (\S+)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /**
      * PattNG AetherScanner.endpointOf, copied: try the bracketed
@@ -816,8 +930,65 @@ object AetherSupervisor {
     /** Canonical stored form of a gateway string, or null when it is not an endpoint. */
     private fun canonicalGateway(gateway: String): String? = endpointOf(gateway)?.toString()
 
+    /** Family of a gateway host, or null when it is not an IP literal. */
+    private fun familyOfHost(host: String): IpFamily? = when {
+        host.contains(':') -> IpFamily.V6
+        host.count { it == '.' } == 3 &&
+            host.split('.').all { part -> part.toIntOrNull() in 0..255 } -> IpFamily.V4
+        else -> null
+    }
+
+    /** Family of a stored peer endpoint, or null when unparseable. */
+    private fun familyOfPeer(peer: String): IpFamily? =
+        endpointOf(peer)?.let { familyOfHost(it.host) }
+
+    /**
+     * Route gate for the forced families: a global
+     * default route (prefix length zero) of that family
+     * on a non-VPN internet network. The TUN's own routes
+     * never count, because the entry road must exist
+     * outside the tunnel it feeds; a v6 default that only
+     * the VPN carries would send the forced spawn into
+     * its own tunnel. Prefix length, not RouteInfo's
+     * gateway-bearing default test: cellular point-to-
+     * point defaults can carry no gateway and are still
+     * the road out. No such route, no forced attempt on
+     * that family: the spawn could only hunt a road the
+     * device does not have. One walk per start, at plan
+     * build; any failure reads as no forced road and the
+     * standing MASQUE rotation runs exactly as before.
+     */
+    private fun globalRouteFamilies(context: Context): Set<IpFamily> =
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager ?: return@runCatching emptySet()
+            val families = HashSet<IpFamily>()
+            for (network in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                ) {
+                    continue
+                }
+                val link = cm.getLinkProperties(network) ?: continue
+                for (route in link.routes) {
+                    if (route.destination.prefixLength != 0) continue
+                    when (route.destination.address) {
+                        is Inet6Address -> families.add(IpFamily.V6)
+                        is Inet4Address -> families.add(IpFamily.V4)
+                    }
+                }
+            }
+            families
+        }.getOrDefault(emptySet())
+
     // "[+] masque exit: <ip>, IR via FRA, 2400ms to cloudflare, warp on"
-    private val exitlocReg = Regex("""masque exit:.*?, (\d+)ms to cloudflare""")
+    // The WireGuard road prints the same exitloc shape under
+    // its own name; both feed the one entry road figure.
+    private val exitlocReg = Regex(
+        """(?:masque|wireguard|wg) exit:.*?, (\d+)ms to cloudflare""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /** The full endpoint (host:port) of the gateway last selected, PattNG's scanner capture. */
     @Volatile
@@ -885,6 +1056,18 @@ object AetherSupervisor {
      * last shape. Avoidance and escape lead come from the ghost
      * incident and only grow inside it; learned memory is demoted by
      * ghost records, never deleted by a start.
+     *
+     * [preferredCarrier] is the user's carrier choice for
+     * this start: its lead attempts run first under the
+     * existing evidence cuts (WireGuard capped at 45 s an
+     * attempt), then every other road follows as fallback,
+     * forced-family and WireGuard included. Null keeps the
+     * standing order exactly: MASQUE both-family lead and
+     * quick rotation first at unchanged speed, forced
+     * v4/v6 after it, WireGuard v6 then v4, deep MASQUE
+     * last. Avoidance still filters every plan, preferred
+     * included, so preference never re-enters a condemned
+     * name or peer.
      */
     fun start(
         context: Context,
@@ -894,6 +1077,7 @@ object AetherSupervisor {
         escapeLeadCarrier: Carrier? = null,
         scanRoad: Boolean = false,
         verifiedScan: Boolean = false,
+        preferredCarrier: Carrier? = null,
     ): Boolean {
         val callerFn = LivingLog.callerName(1)
         val seq = startSeq.incrementAndGet()
@@ -906,6 +1090,8 @@ object AetherSupervisor {
                 "spawnGen" to spawnGen.get().toString(),
                 "cancelUpTo" to cancelUpTo.get().toString(),
                 "startInProgress" to startInProgress.toString(),
+                "preferredCarrier" to (preferredCarrier?.type ?: "none"),
+                "escapeLeadCarrier" to (escapeLeadCarrier?.type ?: "none"),
             ),
         )
         try {
@@ -943,6 +1129,7 @@ object AetherSupervisor {
             val started = startBody(
                 context, seq, reason, callerFn, forgetRememberedGateway,
                 avoidance, escapeLeadCarrier, scanRoad, verifiedScan,
+                preferredCarrier,
             )
             // A process that died during the start, after the
             // greeting but before this return, had its death
@@ -1036,6 +1223,7 @@ object AetherSupervisor {
         escapeLeadCarrier: Carrier? = null,
         scanRoad: Boolean = false,
         verifiedScan: Boolean = false,
+        preferredCarrier: Carrier? = null,
     ): Boolean {
         val startStartedAt = SystemClock.elapsedRealtime()
         // Captured before the stop clears it: a condemned-road
@@ -1088,27 +1276,53 @@ object AetherSupervisor {
         // priority over h3 (user ruling 2026-12-16: both
         // roads tested equally, first impression included).
         // A condemned road flips to the other carrier first.
-        // A last RX-proven carrier leads, that is evidence.
-        // With no evidence either way the first slot goes by
-        // network-key parity, stable per network, no
-        // systematic h2 bias across networks, and the plan
-        // below interleaves carriers attempt by attempt with
-        // identical budgets and evidence windows.
+        // A last RX-proven MASQUE carrier leads, that is
+        // evidence. With no evidence either way the first
+        // slot goes by network-key parity, stable per
+        // network, no systematic h2 bias across networks,
+        // and the plan below interleaves carriers attempt
+        // by attempt with identical budgets and evidence
+        // windows.
+        //
+        // WireGuard never takes the normal lead, even when
+        // it was the last proven carrier: the standing
+        // MASQUE both-family lead keeps its exact speed,
+        // and WG is reached after the lead and quick
+        // rotation and the forced-family roads, remembered
+        // WG peers first inside its own phase. Only an
+        // explicit preferred WG, or a ghost escape aimed at
+        // WG, leads with it, capped so the fallback is
+        // never slowed by a full-budget burn.
         val condemnedCarrier = if (forgetRememberedGateway) carrierBeforeStop else null
+        val lastMasqueCarrier = learned?.lastCarrier
+            ?.takeIf { it == Carrier.H2 || it == Carrier.H3_STUN }
         val leadCarrier = when {
+            preferredCarrier != null && preferredCarrier != Carrier.WG ->
+                preferredCarrier
             // Ghost escape lead (GhostEntryGuard): peer escape
             // keeps the ghost carrier first, name condemnation
             // flips. It outranks the generic flip below, which
             // oscillated back to remembered ghosts.
-            escapeLeadCarrier != null -> escapeLeadCarrier
-            condemnedCarrier != null ->
-                if (condemnedCarrier == Carrier.H2) Carrier.H3_STUN else Carrier.H2
-            learned?.lastCarrier != null -> learned.lastCarrier
+            escapeLeadCarrier != null && escapeLeadCarrier != Carrier.WG ->
+                escapeLeadCarrier
+            condemnedCarrier == Carrier.H2 -> Carrier.H3_STUN
+            condemnedCarrier == Carrier.H3_STUN -> Carrier.H2
+            lastMasqueCarrier != null -> lastMasqueCarrier
             (startNetworkKey?.hashCode() ?: 0) % 2 == 0 -> Carrier.H2
             else -> Carrier.H3_STUN
         }
         val otherCarrier =
             if (leadCarrier == Carrier.H2) Carrier.H3_STUN else Carrier.H2
+        val wireGuardLeads = preferredCarrier == Carrier.WG ||
+            (preferredCarrier == null && escapeLeadCarrier == Carrier.WG)
+        // Route gates, read once at plan build: a forced
+        // family with no global non-TUN default route of
+        // that family is not planned at all.
+        val routeFamilies = globalRouteFamilies(context)
+        val hasV4Route = IpFamily.V4 in routeFamilies
+        val hasV6Route = IpFamily.V6 in routeFamilies
+        fun routeOpen(family: IpFamily): Boolean =
+            family == IpFamily.BOTH || family in routeFamilies
         // Persistent name demotion: a name that ghosted in
         // two separate incidents (any peer) stops leading
         // from memory. It stays in the rotation in its
@@ -1121,21 +1335,29 @@ object AetherSupervisor {
             learned?.ghostsFor(carrier) ?: emptyList()
         // The learned winner's own name demoted in the
         // carrier's record list, any peer record of it.
+        // WireGuard has no winner name, so it never demotes
+        // here; its family records demote in planNameDemoted.
         fun nameDemoted(carrier: Carrier): Boolean {
             val winner = learned?.winnerFor(carrier) ?: return false
             val winnerSni = winner.sni ?: return false
+            val winnerFingerprint = winner.fingerprint ?: return false
             return GhostEntryGuard.nameDemoted(
-                ghostsFor(carrier), winnerSni, winner.fingerprint.type, nowMs,
+                ghostsFor(carrier), winnerSni, winnerFingerprint.type, nowMs,
             )
         }
         // Any demoted name, winner or not: no peer pins
         // under it, and prescription never re-fronts it.
+        // Family-aware: a both-road demotion does not
+        // demote the forced roads, and a forced or WG
+        // family demotion does not demote both.
         fun planNameDemoted(
             carrier: Carrier,
-            sni: String,
-            fingerprint: AetherFingerprint,
+            sni: String?,
+            fingerprint: AetherFingerprint?,
+            family: IpFamily = IpFamily.BOTH,
         ): Boolean = GhostEntryGuard.nameDemoted(
-            ghostsFor(carrier), sni, fingerprint.type, nowMs,
+            ghostsFor(carrier), sni ?: "", fingerprint?.type ?: "",
+            nowMs, family.flag,
         )
         for (carrier in Carrier.values()) {
             if (nameDemoted(carrier)) {
@@ -1146,6 +1368,7 @@ object AetherSupervisor {
             }
         }
         fun fingerprintsFor(carrier: Carrier): List<AetherFingerprint> {
+            if (carrier == Carrier.WG) return emptyList()
             val list = AetherFingerprint.ROTATION.toMutableList()
             if (!nameDemoted(carrier)) {
                 learned?.winnerFor(carrier)?.fingerprint?.let { winner ->
@@ -1156,6 +1379,7 @@ object AetherSupervisor {
             return list
         }
         fun snisFor(carrier: Carrier): List<String> {
+            if (carrier == Carrier.WG) return emptyList()
             val list = SNIS.toMutableList()
             if (!nameDemoted(carrier)) {
                 learned?.winnerFor(carrier)?.sni?.let { winner ->
@@ -1183,50 +1407,67 @@ object AetherSupervisor {
         // Proven peers are carrier-separated: a gateway proven
         // on TCP may not answer UDP, and the core's own
         // lastconn ring is carrier-gated for the same reason.
-        // Forgetting condemns only the condemned carrier's
-        // peers; the other carrier keeps its proven list, so
-        // the flip can pin straight to a known gateway inside
-        // the one 20 s peer phase. With no running carrier to
-        // condemn, forgetting clears both, the old rule.
-        fun peersFor(carrier: Carrier): List<String> {
-            val standing = when {
-                !forgetRememberedGateway -> learned?.winnerFor(carrier)?.peers ?: emptyList()
-                condemnedCarrier == null -> emptyList()
-                carrier == condemnedCarrier -> emptyList()
-                else -> learned?.winnerFor(carrier)?.peers ?: emptyList()
+        // WireGuard peers are their own list for the same
+        // reason. Forgetting condemns only the condemned
+        // carrier's peers; the other carriers keep their
+        // proven lists, so the flip can pin straight to a
+        // known gateway inside the one 20 s peer phase. With
+        // no running carrier to condemn, forgetting clears
+        // every carrier, the old rule. Cached per carrier:
+        // forced and WG phases ask again, and the demotion
+        // verdict and its log must not repeat per phase.
+        val peersCache = HashMap<Carrier, List<String>>()
+        fun peersFor(carrier: Carrier): List<String> =
+            peersCache.getOrPut(carrier) {
+                val standing = when {
+                    !forgetRememberedGateway ->
+                        learned?.winnerFor(carrier)?.peers ?: emptyList()
+                    condemnedCarrier == null -> emptyList()
+                    carrier == condemnedCarrier -> emptyList()
+                    else -> learned?.winnerFor(carrier)?.peers ?: emptyList()
+                }
+                // A demoted winner name pins no peer at all:
+                // pinning its proven gateway under another name
+                // would still insist on the memory the evidence
+                // demoted. The name rotates naturally, scan
+                // selected, until decay or RX proof restores it.
+                if (nameDemoted(carrier)) {
+                    LivingLog.log(
+                        "ENTRY", "ghost name demoted, no peer pinned, scanning",
+                        mapOf("carrier" to carrier.type),
+                    )
+                    return@getOrPut emptyList()
+                }
+                // Ghost avoidance: condemned peers never pin again
+                // this incident, and the escape peer behind a
+                // condemned head still pins. Persistent
+                // demotion: a demoted head peer scans first with
+                // no next peer promoted into its lead; a demoted
+                // peer behind the head leaves the pin queue. The
+                // proven list itself is never touched.
+                val allowed =
+                    GhostEntryGuard.allowedPeers(avoidance, carrier.type, standing)
+                val lead = GhostEntryGuard.leadPeers(ghostsFor(carrier), allowed, nowMs)
+                if (lead.size != allowed.size) {
+                    LivingLog.log(
+                        "ENTRY", "ghost peer demoted from pinned lead, scanning first",
+                        mapOf(
+                            "carrier" to carrier.type,
+                            "pinPeers" to lead.size.toString(),
+                        ),
+                    )
+                }
+                lead
             }
-            // A demoted winner name pins no peer at all:
-            // pinning its proven gateway under another name
-            // would still insist on the memory the evidence
-            // demoted. The name rotates naturally, scan
-            // selected, until decay or RX proof restores it.
-            if (nameDemoted(carrier)) {
-                LivingLog.log(
-                    "ENTRY", "ghost name demoted, no peer pinned, scanning",
-                    mapOf("carrier" to carrier.type),
-                )
-                return emptyList()
+        // Proven peers whose own family matches a forced or
+        // WG road: pinning an IPv4 peer into an --ip v6
+        // spawn, or the reverse, could only fail.
+        fun peersForFamily(carrier: Carrier, family: IpFamily): List<String> =
+            if (family == IpFamily.BOTH) {
+                peersFor(carrier)
+            } else {
+                peersFor(carrier).filter { familyOfPeer(it) == family }
             }
-            // Ghost avoidance: condemned peers never pin again
-            // this incident, and the escape peer behind a
-            // condemned head still pins. Persistent
-            // demotion: a demoted head peer scans first with
-            // no next peer promoted into its lead; a demoted
-            // peer behind the head leaves the pin queue. The
-            // proven list itself is never touched.
-            val allowed = GhostEntryGuard.allowedPeers(avoidance, carrier.type, standing)
-            val lead = GhostEntryGuard.leadPeers(ghostsFor(carrier), allowed, nowMs)
-            if (lead.size != allowed.size) {
-                LivingLog.log(
-                    "ENTRY", "ghost peer demoted from pinned lead, scanning first",
-                    mapOf(
-                        "carrier" to carrier.type,
-                        "pinPeers" to lead.size.toString(),
-                    ),
-                )
-            }
-            return lead
-        }
         if (forgetRememberedGateway) {
             LivingLog.log(
                 "ENTRY", "remembered gateway forgotten, other carrier leads",
@@ -1237,46 +1478,79 @@ object AetherSupervisor {
                 ),
             )
         }
-        // The plan, both carriers tested equally: lead
-        // combinations alternate carrier attempt by attempt
-        // (top fingerprint over top two names, second
-        // fingerprint over top name, each carrier in turn),
-        // remaining quick combinations interleave carriers
-        // per name, deep pass alternates too. Identical
-        // budgets and evidence windows per carrier; a silent
-        // attempt is cut at the 12 s no-candidate window, so
-        // the other road is reached in seconds, never after
-        // a whole carrier rotation. The 600 s total bound
-        // still caps the whole start.
+        // The plan. Normal order, unchanged at the head:
+        // MASQUE both-family lead combinations alternate
+        // carrier attempt by attempt (top fingerprint over
+        // top two names, second fingerprint over top name,
+        // each carrier in turn), remaining quick
+        // combinations interleave carriers per name, with
+        // identical budgets and evidence windows per
+        // carrier; a silent attempt is cut at the 12 s
+        // no-candidate window, so the other road is reached
+        // in seconds, never after a whole carrier rotation.
+        // Only after that whole lead and quick rotation do
+        // the forced-family roads run (h2 and h3, v4 then
+        // v6, learned or lead SNI and fingerprint, route
+        // gated, family-matching peers), then WireGuard
+        // ironclad v6 then v4 (route gated, remembered WG
+        // peers first), then the deep MASQUE pass. A
+        // preferred carrier's lead attempts run before all
+        // of it under the same evidence cuts, and the rest
+        // follows as fallback, deduplicated. The 600 s
+        // total bound still caps the whole start.
         val plans = ArrayList<AttemptPlan>()
-        val planned = HashSet<Triple<Carrier, AetherFingerprint, String>>()
+        val planned = HashSet<List<Any?>>()
         val peersAttached = HashSet<Carrier>()
-        fun addPlan(carrier: Carrier, fingerprint: AetherFingerprint, sni: String, pass: Int, budgetMs: Long) {
+        fun addPlan(
+            carrier: Carrier,
+            fingerprint: AetherFingerprint?,
+            sni: String?,
+            pass: Int,
+            budgetMs: Long,
+            family: IpFamily = IpFamily.BOTH,
+            peersOverride: List<String>? = null,
+        ) {
             // Ghost-condemned names never re-enter this
-            // incident's plan, deep pass included: progression
-            // to next SNI and fingerprint is the escape.
-            if (!GhostEntryGuard.planAllowed(avoidance, carrier.type, sni, fingerprint.type)) return
-            // IR-MCI never chrome (standing rule): the deep
-            // rotation must not reach it on a known MCI road.
+            // incident's plan on the condemned family road,
+            // deep pass included: progression to the next
+            // name, family or carrier is the escape.
+            if (!GhostEntryGuard.planAllowed(
+                    avoidance, carrier.type, sni ?: "",
+                    fingerprint?.type ?: "", family.flag,
+                )
+            ) {
+                return
+            }
+            // IR-MCI never chrome (standing rule): no pass,
+            // forced roads included, may reach it on a known
+            // MCI road.
             if (startMciNetwork && fingerprint == AetherFingerprint.CHROME) return
-            if (pass == 0 && !planned.add(Triple(carrier, fingerprint, sni))) return
+            if (pass == 0 &&
+                !planned.add(listOf(carrier, fingerprint, sni, family))
+            ) {
+                return
+            }
             // Proven peers ride the carrier's first plan
             // whose name is not ghost-demoted: no peer pins
             // under a demoted name, and a demoted lead name
-            // does not swallow the pin phase whole.
-            val peers = if (carrier !in peersAttached &&
-                !planNameDemoted(carrier, sni, fingerprint)
-            ) {
-                peersAttached.add(carrier)
-                peersFor(carrier)
-            } else {
-                emptyList()
+            // does not swallow the pin phase whole. Forced
+            // and WG plans name their family-matching peers
+            // explicitly instead.
+            val peers = when {
+                peersOverride != null -> peersOverride
+                carrier !in peersAttached &&
+                    !planNameDemoted(carrier, sni, fingerprint, family) -> {
+                    peersAttached.add(carrier)
+                    peersFor(carrier)
+                }
+                else -> emptyList()
             }
             plans.add(
                 AttemptPlan(
                     carrier, fingerprint, sni, pass,
                     peers = peers,
                     budgetMs = budgetMs,
+                    family = family,
                 ),
             )
         }
@@ -1289,32 +1563,109 @@ object AetherSupervisor {
                 fingerprints[1] to snis[0],
             )
         }
-        val leadA = leadCombos(leadCarrier)
-        val leadB = leadCombos(otherCarrier)
-        for (i in leadA.indices) {
-            addPlan(leadCarrier, leadA[i].first, leadA[i].second, 0, LEAD_ATTEMPT_BUDGET_MS)
-            addPlan(otherCarrier, leadB[i].first, leadB[i].second, 0, LEAD_ATTEMPT_BUDGET_MS)
-        }
-        for (fingerprint in fingerprintsFor(leadCarrier)) {
-            val snisA = snisFor(leadCarrier)
-            val snisB = snisFor(otherCarrier)
-            for (i in snisA.indices) {
-                addPlan(leadCarrier, fingerprint, snisA[i], 0, LEAD_ATTEMPT_BUDGET_MS)
-                if (i < snisB.size) {
-                    addPlan(otherCarrier, fingerprint, snisB[i], 0, LEAD_ATTEMPT_BUDGET_MS)
+        fun addMasqueLeadQuick() {
+            val leadA = leadCombos(leadCarrier)
+            val leadB = leadCombos(otherCarrier)
+            for (i in leadA.indices) {
+                addPlan(leadCarrier, leadA[i].first, leadA[i].second, 0, LEAD_ATTEMPT_BUDGET_MS)
+                addPlan(otherCarrier, leadB[i].first, leadB[i].second, 0, LEAD_ATTEMPT_BUDGET_MS)
+            }
+            for (fingerprint in fingerprintsFor(leadCarrier)) {
+                val snisA = snisFor(leadCarrier)
+                val snisB = snisFor(otherCarrier)
+                for (i in snisA.indices) {
+                    addPlan(leadCarrier, fingerprint, snisA[i], 0, LEAD_ATTEMPT_BUDGET_MS)
+                    if (i < snisB.size) {
+                        addPlan(otherCarrier, fingerprint, snisB[i], 0, LEAD_ATTEMPT_BUDGET_MS)
+                    }
                 }
             }
         }
-        val deepA = fingerprintsFor(leadCarrier).take(2).flatMap { fp ->
-            snisFor(leadCarrier).take(2).map { fp to it }
+        fun addForcedFamily() {
+            for (family in listOf(IpFamily.V4, IpFamily.V6)) {
+                if (!routeOpen(family)) continue
+                for (carrier in listOf(leadCarrier, otherCarrier)) {
+                    // Learned or lead name and shape only:
+                    // the forced road changes one variable,
+                    // the family, never the whole rotation.
+                    // Chrome stays out on MCI even when it
+                    // is the learned shape.
+                    val fingerprint = fingerprintsFor(carrier).firstOrNull {
+                        !(startMciNetwork && it == AetherFingerprint.CHROME)
+                    } ?: continue
+                    val sni = snisFor(carrier).firstOrNull() ?: continue
+                    val peers = if (planNameDemoted(carrier, sni, fingerprint, family)) {
+                        emptyList()
+                    } else {
+                        peersForFamily(carrier, family)
+                    }
+                    addPlan(
+                        carrier, fingerprint, sni, 0, LEAD_ATTEMPT_BUDGET_MS,
+                        family = family, peersOverride = peers,
+                    )
+                }
+            }
         }
-        val deepB = fingerprintsFor(otherCarrier).take(2).flatMap { fp ->
-            snisFor(otherCarrier).take(2).map { fp to it }
+        fun addWireGuard(budgetMs: Long) {
+            for (family in listOf(IpFamily.V6, IpFamily.V4)) {
+                if (!routeOpen(family)) continue
+                val peers = if (planNameDemoted(Carrier.WG, null, null, family)) {
+                    emptyList()
+                } else {
+                    peersForFamily(Carrier.WG, family)
+                }
+                addPlan(
+                    Carrier.WG, null, null, 0, budgetMs,
+                    family = family, peersOverride = peers,
+                )
+            }
         }
-        for (i in deepA.indices) {
-            addPlan(leadCarrier, deepA[i].first, deepA[i].second, 1, ATTEMPT_BUDGET_MS)
-            if (i < deepB.size) {
-                addPlan(otherCarrier, deepB[i].first, deepB[i].second, 1, ATTEMPT_BUDGET_MS)
+        fun addDeepMasque() {
+            val deepA = fingerprintsFor(leadCarrier).take(2).flatMap { fp ->
+                snisFor(leadCarrier).take(2).map { fp to it }
+            }
+            val deepB = fingerprintsFor(otherCarrier).take(2).flatMap { fp ->
+                snisFor(otherCarrier).take(2).map { fp to it }
+            }
+            for (i in deepA.indices) {
+                addPlan(leadCarrier, deepA[i].first, deepA[i].second, 1, ATTEMPT_BUDGET_MS)
+                if (i < deepB.size) {
+                    addPlan(otherCarrier, deepB[i].first, deepB[i].second, 1, ATTEMPT_BUDGET_MS)
+                }
+            }
+        }
+        when {
+            wireGuardLeads -> {
+                addWireGuard(WG_PREFERRED_BUDGET_MS)
+                addMasqueLeadQuick()
+                addForcedFamily()
+                // Already planned at the preferred cap;
+                // deduplication keeps the fallback from
+                // repeating WireGuard at a wider budget.
+                addWireGuard(LEAD_ATTEMPT_BUDGET_MS)
+                addDeepMasque()
+            }
+            preferredCarrier != null -> {
+                // Preferred MASQUE lead attempts first,
+                // whole, under the lead evidence cuts; the
+                // interleaved rotation then deduplicates
+                // them and every other road follows.
+                for (combo in leadCombos(preferredCarrier)) {
+                    addPlan(
+                        preferredCarrier, combo.first, combo.second,
+                        0, LEAD_ATTEMPT_BUDGET_MS,
+                    )
+                }
+                addMasqueLeadQuick()
+                addForcedFamily()
+                addWireGuard(LEAD_ATTEMPT_BUDGET_MS)
+                addDeepMasque()
+            }
+            else -> {
+                addMasqueLeadQuick()
+                addForcedFamily()
+                addWireGuard(LEAD_ATTEMPT_BUDGET_MS)
+                addDeepMasque()
             }
         }
         LivingLog.log(
@@ -1322,9 +1673,19 @@ object AetherSupervisor {
             mapOf(
                 "startSeq" to seq.toString(), "reason" to reason,
                 "leadCarrier" to leadCarrier.type,
+                "preferredCarrier" to (preferredCarrier?.type ?: "none"),
+                "escapeLeadCarrier" to (escapeLeadCarrier?.type ?: "none"),
+                "wireGuardLeads" to wireGuardLeads.toString(),
+                "hasV4Route" to hasV4Route.toString(),
+                "hasV6Route" to hasV6Route.toString(),
                 "mciNetwork" to startMciNetwork.toString(),
                 "plans" to plans.size.toString(),
+                "forcedPlans" to plans.count {
+                    it.carrier != Carrier.WG && it.family != IpFamily.BOTH
+                }.toString(),
+                "wireGuardPlans" to plans.count { it.carrier == Carrier.WG }.toString(),
                 "leadBudgetMs" to LEAD_ATTEMPT_BUDGET_MS.toString(),
+                "wgPreferredBudgetMs" to WG_PREFERRED_BUDGET_MS.toString(),
                 "noCandidateQuickMs" to NO_CANDIDATE_QUICK_MS.toString(),
                 "pinnedBudgetMs" to PINNED_BUDGET_MS.toString(),
                 "totalBudgetMs" to TOTAL_BUDGET_MS.toString(),
@@ -1345,6 +1706,15 @@ object AetherSupervisor {
             val fingerprint = plan.fingerprint
             val sni = plan.sni
             val pass = plan.pass
+            val family = plan.family
+            // Narrate the escape roads by name; the standing
+            // MASQUE both lead keeps its existing stages.
+            when {
+                carrier == Carrier.WG ->
+                    runCatching { stageListener?.invoke("Trying WireGuard") }
+                family == IpFamily.V6 ->
+                    runCatching { stageListener?.invoke("Trying IPv6") }
+            }
             // A pinned attempt that fails retries this same
             // winning combination endpoint-less before any
             // rotation: the endpoint died, not the carrier,
@@ -1402,12 +1772,13 @@ object AetherSupervisor {
                     "ENTRY",
                     "starting aether",
                     mapOf(
-                        "sni" to sni,
+                        "sni" to (sni ?: ""),
                         "carrier" to carrier.type,
+                        "family" to family.flag,
                         "attemptPass" to pass.toString(),
                         "budgetMs" to plan.budgetMs.toString(),
                         "mciNetwork" to startMciNetwork.toString(),
-                        "fingerprint" to fingerprint.type,
+                        "fingerprint" to (fingerprint?.type ?: ""),
                         "port" to PORT.toString(),
                         "peer" to if (peer != null) "remembered" else "scan",
                         "peerAttempt" to peerAttempt.toString(),
@@ -1421,12 +1792,20 @@ object AetherSupervisor {
                 val spawned = spawn(
                     context, binary, workDir, sni, fingerprint, peer, startNetworkKey, carrier,
                     seq, attempt, reason, callerFn, avoidance,
-                    scanMode = EntrySpawnPolicy.scanMode(
-                        scanRoad, verifiedScan, pass, peer != null,
-                    ),
+                    // WireGuard always scans ironclad; MASQUE
+                    // keeps its scan-road policy. Quick or
+                    // no-quick follows the scan road on both.
+                    scanMode = if (carrier == Carrier.WG) {
+                        "ironclad"
+                    } else {
+                        EntrySpawnPolicy.scanMode(
+                            scanRoad, verifiedScan, pass, peer != null,
+                        )
+                    },
                     reconnectFlag = EntrySpawnPolicy.reconnectFlag(
                         scanRoad, peer != null,
                     ),
+                    family = family,
                 ) ?: run {
                     // A spawn failure is local (binary, resources),
                     // not a fingerprint or SNI refusal: rotating
@@ -1458,7 +1837,18 @@ object AetherSupervisor {
                 )
                 val end = awaitGreeting(
                     proc, spawnState, PORT, seq, attemptBudgetMs,
-                    noCandidateMs = if (pass == 0) NO_CANDIDATE_QUICK_MS else NO_CANDIDATE_DEEP_MS,
+                    // WireGuard ironclad has no MASQUE
+                    // candidate-ping evidence to judge at
+                    // 12 s: its silent bound is the 45 s
+                    // no-evidence window and the attempt
+                    // budget, the existing cuts. MASQUE,
+                    // forced family included, keeps the
+                    // candidate window exactly.
+                    noCandidateMs = when {
+                        carrier == Carrier.WG -> attemptBudgetMs
+                        pass == 0 -> NO_CANDIDATE_QUICK_MS
+                        else -> NO_CANDIDATE_DEEP_MS
+                    },
                     noEvidenceMs = if (pass == 0 && peer == null) NO_EVIDENCE_QUICK_MS else attemptBudgetMs,
                     dropThreshold = if (pass == 0) 1 else DROP_ROTATE_THRESHOLD,
                     pass = pass,
@@ -1493,9 +1883,9 @@ object AetherSupervisor {
                             "ENTRY",
                             "aether local core failure, instant death, not rotating",
                             mapOf(
-                                "sni" to sni,
+                                "sni" to (sni ?: ""),
                                 "carrier" to carrier.type,
-                                "fingerprint" to fingerprint.type,
+                                "fingerprint" to (fingerprint?.type ?: ""),
                                 "attemptMs" to attemptMs.toString(),
                                 "sawOutput" to spawnState.sawOutput.toString(),
                                 "linkerFailed" to spawnState.linkerFailed.toString(),
@@ -1534,9 +1924,9 @@ object AetherSupervisor {
                             "ENTRY",
                             "scan selected condemned peer, greeting rejected, rescanning same name",
                             mapOf(
-                                "sni" to sni,
+                                "sni" to (sni ?: ""),
                                 "carrier" to carrier.type,
-                                "fingerprint" to fingerprint.type,
+                                "fingerprint" to (fingerprint?.type ?: ""),
                                 "peer" to if (peer != null) "pinned" else "scan",
                                 "rejections" to condemnedPeerRejections.toString(),
                                 "rejectionBound" to GhostEntryGuard
@@ -1578,6 +1968,7 @@ object AetherSupervisor {
                     runningFingerprint = fingerprint
                     runningCarrier = carrier
                     runningPinnedPeer = peer
+                    runningFamily = family
                     // Saved only for the network this spawn ran on,
                     // and only the gateway this spawn selected (or
                     // the peer it was pinned to). If the network
@@ -1594,14 +1985,16 @@ object AetherSupervisor {
                                 workDir, startNetworkKey, fingerprint, sni,
                                 spawnState.gatewayEndpoint ?: peer,
                                 carrier, spawnState.gen, Engine.trafficDownTotalBytes,
+                                family,
                             )
                         }
                         LivingLog.log(
                             "ENTRY", "winner pending received-bytes gate",
                             mapOf(
-                                "sni" to sni,
+                                "sni" to (sni ?: ""),
                                 "carrier" to carrier.type,
-                                "fingerprint" to fingerprint.type,
+                                "family" to family.flag,
+                                "fingerprint" to (fingerprint?.type ?: ""),
                                 "rxGate" to RX_GATE_BYTES.toString(),
                                 "spawnGen" to spawnState.gen.toString(),
                             ),
@@ -1613,9 +2006,10 @@ object AetherSupervisor {
                         "ENTRY",
                         "aether tunnel up",
                         mapOf(
-                            "sni" to sni,
+                            "sni" to (sni ?: ""),
                             "carrier" to carrier.type,
-                            "fingerprint" to fingerprint.type,
+                            "family" to family.flag,
+                            "fingerprint" to (fingerprint?.type ?: ""),
                             "attemptMs" to (SystemClock.elapsedRealtime() - attemptStartedAt).toString(),
                             "totalMs" to (SystemClock.elapsedRealtime() - startStartedAt).toString(),
                             "startSeq" to seq.toString(), "attempt" to attempt.toString(),
@@ -1630,9 +2024,10 @@ object AetherSupervisor {
                     "ENTRY",
                     "aether attempt ended, rotating",
                     mapOf(
-                        "sni" to sni,
+                        "sni" to (sni ?: ""),
                         "carrier" to carrier.type,
-                        "fingerprint" to fingerprint.type,
+                        "family" to family.flag,
+                        "fingerprint" to (fingerprint?.type ?: ""),
                         "attemptMs" to (SystemClock.elapsedRealtime() - attemptStartedAt).toString(),
                         "outcome" to end.name.lowercase(),
                         "startSeq" to seq.toString(), "attempt" to attempt.toString(),
@@ -1713,7 +2108,7 @@ object AetherSupervisor {
                     LivingLog.log(
                         "ENTRY", "connect-ip 400, rescanning endpoint-less same name",
                         mapOf(
-                            "sni" to sni, "startSeq" to seq.toString(),
+                            "sni" to (sni ?: ""), "startSeq" to seq.toString(),
                             "attempt" to attempt.toString(), "reason" to reason,
                         ),
                     )
@@ -1772,11 +2167,25 @@ object AetherSupervisor {
     var runningCarrier: Carrier? = null
         private set
 
+    /**
+     * The --ip road the running tunnel was spawned on:
+     * both for the standing MASQUE lead, the forced family
+     * or WireGuard family otherwise. The ghost combination
+     * names this road, never the gateway's own family.
+     */
+    @Volatile
+    var runningFamily: IpFamily = IpFamily.BOTH
+        private set
+
     private fun learnedFile(workDir: File) = File(workDir, "aether-networks.json")
 
-    /** One network's learned winner and its proven peer list, newest first. */
+    /**
+     * One network's learned winner and its proven peer
+     * list, newest first. Fingerprint and SNI are null on
+     * WireGuard, which ran neither.
+     */
     private class LearnedWinner(
-        val fingerprint: AetherFingerprint,
+        val fingerprint: AetherFingerprint?,
         val sni: String?,
         val peers: List<String>,
         val learnedAtMs: Long = 0L,
@@ -1789,7 +2198,10 @@ object AetherSupervisor {
      * reads unchanged and a downgrade still finds its winner.
      * The h3 winner lives in its own "h3" object with its own
      * proven peers: a TCP-proven gateway is never pinned into
-     * a UDP spawn. "carrier" names the last RX-proven carrier.
+     * a UDP spawn. The WireGuard winner lives in its own
+     * "wg" object, peers only, no fingerprint or SNI, and
+     * "carrier" names the last RX-proven carrier, "wg"
+     * included. MASQUE objects keep their exact old shape.
      */
     // Persistent ghost evidence per carrier is a bounded
     // GhostEntryGuard.MemoryEvidence record list, keyed by
@@ -1805,12 +2217,21 @@ object AetherSupervisor {
         val lastCarrier: Carrier?,
         val ghostsH2: List<GhostEntryGuard.MemoryEvidence> = emptyList(),
         val ghostsH3: List<GhostEntryGuard.MemoryEvidence> = emptyList(),
+        val wg: LearnedWinner? = null,
+        val ghostsWg: List<GhostEntryGuard.MemoryEvidence> = emptyList(),
     ) {
-        fun winnerFor(carrier: Carrier): LearnedWinner? =
-            if (carrier == Carrier.H2) h2 else h3
+        fun winnerFor(carrier: Carrier): LearnedWinner? = when (carrier) {
+            Carrier.H2 -> h2
+            Carrier.H3_STUN -> h3
+            Carrier.WG -> wg
+        }
 
         fun ghostsFor(carrier: Carrier): List<GhostEntryGuard.MemoryEvidence> =
-            if (carrier == Carrier.H2) ghostsH2 else ghostsH3
+            when (carrier) {
+                Carrier.H2 -> ghostsH2
+                Carrier.H3_STUN -> ghostsH3
+                Carrier.WG -> ghostsWg
+            }
     }
 
     /**
@@ -1826,13 +2247,34 @@ object AetherSupervisor {
      */
     private fun parseGhostRecords(
         obj: org.json.JSONObject?,
+        carrier: Carrier = Carrier.H2,
     ): List<GhostEntryGuard.MemoryEvidence> {
         if (obj == null) return emptyList()
         fun parseOne(ghost: org.json.JSONObject?): GhostEntryGuard.MemoryEvidence? {
             if (ghost == null) return null
-            val sni = ghost.optString("sni").takeIf { it in SNIS } ?: return null
-            val fingerprint = ghost.optString("fingerprint")
-                .takeIf { AetherFingerprint.fromString(it) != null } ?: return null
+            // Family defaults to both, the pre-forced road,
+            // so every old record reads unchanged.
+            val family = ghost.optString("family", "both")
+                .takeIf { it == "both" || it == "v4" || it == "v6" }
+                ?: return null
+            // WireGuard records carry empty SNI and
+            // fingerprint; MASQUE records must name a real
+            // rotation name and shape, exactly as before.
+            val sni: String
+            val fingerprint: String
+            if (carrier == Carrier.WG) {
+                if (ghost.optString("sni").isNotEmpty() ||
+                    ghost.optString("fingerprint").isNotEmpty()
+                ) {
+                    return null
+                }
+                sni = ""
+                fingerprint = ""
+            } else {
+                sni = ghost.optString("sni").takeIf { it in SNIS } ?: return null
+                fingerprint = ghost.optString("fingerprint")
+                    .takeIf { AetherFingerprint.fromString(it) != null } ?: return null
+            }
             val peer = if (ghost.isNull("peer")) {
                 null
             } else {
@@ -1852,6 +2294,7 @@ object AetherSupervisor {
                     .coerceIn(0, GhostEntryGuard.MAX_MEMORY_INCIDENTS),
                 lastGhostAtMs = ghost.optLong("lastGhostAtMs", 0L)
                     .coerceAtLeast(0L),
+                family = family,
             )
         }
         val records = ArrayList<GhostEntryGuard.MemoryEvidence>()
@@ -1881,8 +2324,12 @@ object AetherSupervisor {
                 .put("incidents", record.incidents)
                 .put("nameIncidents", record.nameIncidents)
                 .put("lastGhostAtMs", record.lastGhostAtMs)
-            // Absent peer is the name-only record.
+            // Absent peer is the name-only record. Absent
+            // family is the both road, so MASQUE both
+            // records keep their exact old shape; forced
+            // and WireGuard records name their family.
             record.peer?.let { obj.put("peer", it) }
+            if (record.family != "both") obj.put("family", record.family)
             array.put(obj)
         }
         return array
@@ -1944,14 +2391,11 @@ object AetherSupervisor {
         }
         return runCatching {
             val entry = root.optJSONObject(key) ?: return null
-            fun parseWinner(obj: org.json.JSONObject?): LearnedWinner? {
-                if (obj == null) return null
-                val fingerprint =
-                    AetherFingerprint.fromString(obj.optString("fingerprint")) ?: return null
-                // Proven peers, newest first. Only endpoint
-                // shapes this supervisor itself captures may be
-                // pinned with --peer. A pre-list store's single
-                // gateway migrates to the head of the list.
+            // Proven peers, newest first. Only endpoint
+            // shapes this supervisor itself captures may be
+            // pinned with --peer. A pre-list store's single
+            // gateway migrates to the head of the list.
+            fun parsePeers(obj: org.json.JSONObject): List<String> {
                 val peers = ArrayList<String>()
                 val array = obj.optJSONArray("peers")
                 if (array != null) {
@@ -1966,23 +2410,43 @@ object AetherSupervisor {
                 canonicalGateway(obj.optString("gateway"))?.let { gateway ->
                     if (gateway !in peers) peers.add(0, gateway)
                 }
+                return peers.take(MAX_PROVEN_PEERS)
+            }
+            fun parseWinner(obj: org.json.JSONObject?): LearnedWinner? {
+                if (obj == null) return null
+                val fingerprint =
+                    AetherFingerprint.fromString(obj.optString("fingerprint")) ?: return null
                 return LearnedWinner(
                     fingerprint,
                     obj.optString("sni").takeIf { it in SNIS },
-                    peers.take(MAX_PROVEN_PEERS),
+                    parsePeers(obj),
                     obj.optLong("learnedAtMs", 0L),
+                )
+            }
+            // WireGuard winner: peers only. A ghost-only wg
+            // object (records, no winner stamp) is not a
+            // winner; a proven WG road with no captured
+            // gateway still is, by its learned stamp.
+            fun parseWgWinner(obj: org.json.JSONObject?): LearnedWinner? {
+                if (obj == null) return null
+                val peers = parsePeers(obj)
+                if (peers.isEmpty() && !obj.has("learnedAtMs")) return null
+                return LearnedWinner(
+                    null, null, peers, obj.optLong("learnedAtMs", 0L),
                 )
             }
             val h2 = parseWinner(entry)
             val h3 = parseWinner(entry.optJSONObject("h3"))
-            val ghostsH2 = parseGhostRecords(entry)
-            val ghostsH3 = parseGhostRecords(entry.optJSONObject("h3"))
+            val wg = parseWgWinner(entry.optJSONObject("wg"))
+            val ghostsH2 = parseGhostRecords(entry, Carrier.H2)
+            val ghostsH3 = parseGhostRecords(entry.optJSONObject("h3"), Carrier.H3_STUN)
+            val ghostsWg = parseGhostRecords(entry.optJSONObject("wg"), Carrier.WG)
             // A ghost-only entry reads back whole: a network
             // whose first evidence is a ghost has no winner
             // yet, and dropping the entry here would forget
             // the demotion the record exists to teach.
-            if (h2 == null && h3 == null &&
-                ghostsH2.isEmpty() && ghostsH3.isEmpty()
+            if (h2 == null && h3 == null && wg == null &&
+                ghostsH2.isEmpty() && ghostsH3.isEmpty() && ghostsWg.isEmpty()
             ) {
                 return null
             }
@@ -1991,18 +2455,38 @@ object AetherSupervisor {
                 Carrier.values().firstOrNull { it.type == entry.optString("carrier") },
                 ghostsH2 = ghostsH2,
                 ghostsH3 = ghostsH3,
+                wg = wg,
+                ghostsWg = ghostsWg,
             )
         }.getOrNull()
     }
 
-    /** Records [fingerprint], [sni] and the serving [gateway] endpoint as the winners on the network named [key]. */
-    private fun saveLearned(workDir: File, key: String, fingerprint: AetherFingerprint, sni: String, gateway: String?, carrier: Carrier) {
+    /**
+     * Records the RX-proven winner on the network named
+     * [key]: fingerprint, SNI and serving gateway for
+     * MASQUE, gateway peers alone for WireGuard, whose
+     * [fingerprint] and [sni] are null. [family] is the
+     * road that proved, for ghost-record clearing only;
+     * the winner objects keep their carrier shapes.
+     */
+    private fun saveLearned(
+        workDir: File, key: String, fingerprint: AetherFingerprint?,
+        sni: String?, gateway: String?, carrier: Carrier,
+        family: IpFamily = IpFamily.BOTH,
+    ) {
         synchronized(learnedLock) {
-            saveLearnedLocked(workDir, key, fingerprint, sni, gateway, carrier)
+            saveLearnedLocked(workDir, key, fingerprint, sni, gateway, carrier, family)
         }
     }
 
-    private fun saveLearnedLocked(workDir: File, key: String, fingerprint: AetherFingerprint, sni: String, gateway: String?, carrier: Carrier) {
+    private fun saveLearnedLocked(
+        workDir: File, key: String, fingerprint: AetherFingerprint?,
+        sni: String?, gateway: String?, carrier: Carrier,
+        family: IpFamily = IpFamily.BOTH,
+    ) {
+        // A MASQUE commit without its name or shape is a
+        // caller bug; writing it would erase the winner.
+        if (carrier != Carrier.WG && (fingerprint == null || sni == null)) return
         runCatching {
             val file = learnedFile(workDir)
             val root = if (file.exists()) {
@@ -2027,8 +2511,11 @@ object AetherSupervisor {
             // The other carrier's winner and peers stand
             // untouched.
             val old = root.optJSONObject(key)
-            val oldCarrierObj =
-                if (carrier == Carrier.H2) old else old?.optJSONObject("h3")
+            val oldCarrierObj = when (carrier) {
+                Carrier.H2 -> old
+                Carrier.H3_STUN -> old?.optJSONObject("h3")
+                Carrier.WG -> old?.optJSONObject("wg")
+            }
             val peers = ArrayList<String>()
             gateway?.let { canonicalGateway(it) }?.let { peers.add(it) }
             val oldArray = oldCarrierObj?.optJSONArray("peers")
@@ -2051,28 +2538,42 @@ object AetherSupervisor {
             // evidence rides preserved in the fresh winner
             // object; the other carrier is untouched below.
             val standingGhosts = GhostEntryGuard.clearedByRx(
-                parseGhostRecords(oldCarrierObj),
-                sni, fingerprint.type,
+                parseGhostRecords(oldCarrierObj, carrier),
+                sni ?: "", fingerprint?.type ?: "",
                 gateway?.let { canonicalGateway(it) },
+                family.flag,
             )
             val winnerObj = org.json.JSONObject()
-                .put("fingerprint", fingerprint.type)
-                .put("sni", sni)
+            if (carrier != Carrier.WG) {
+                winnerObj.put("fingerprint", fingerprint!!.type)
+                winnerObj.put("sni", sni!!)
+            }
+            winnerObj
                 .put("learnedAtMs", System.currentTimeMillis())
                 .put("peers", org.json.JSONArray(boundedPeers))
             if (standingGhosts.isNotEmpty()) {
                 winnerObj.put("ghosts", ghostRecordsJson(standingGhosts))
             }
             if (boundedPeers.isNotEmpty()) winnerObj.put("gateway", boundedPeers.first())
-            val entry = if (carrier == Carrier.H2) {
-                // Top level stays the h2 winner, legacy shape;
-                // the standing h3 winner rides along preserved.
-                old?.optJSONObject("h3")?.let { winnerObj.put("h3", it) }
-                winnerObj
-            } else {
-                val preserved = old ?: org.json.JSONObject()
-                preserved.put("h3", winnerObj)
-                preserved
+            val entry = when (carrier) {
+                Carrier.H2 -> {
+                    // Top level stays the h2 winner, legacy
+                    // shape; the standing h3 and wg winners
+                    // ride along preserved.
+                    old?.optJSONObject("h3")?.let { winnerObj.put("h3", it) }
+                    old?.optJSONObject("wg")?.let { winnerObj.put("wg", it) }
+                    winnerObj
+                }
+                Carrier.H3_STUN -> {
+                    val preserved = old ?: org.json.JSONObject()
+                    preserved.put("h3", winnerObj)
+                    preserved
+                }
+                Carrier.WG -> {
+                    val preserved = old ?: org.json.JSONObject()
+                    preserved.put("wg", winnerObj)
+                    preserved
+                }
             }
             entry.put("carrier", carrier.type)
             entry.put("learnedAtMs", System.currentTimeMillis())
@@ -2115,8 +2616,8 @@ object AetherSupervisor {
                 // the gateway is an address: neither enters the
                 // log verbatim, only that a gateway was learned.
                 mapOf(
-                    "fingerprint" to fingerprint.type, "sni" to sni,
-                    "carrier" to carrier.type,
+                    "fingerprint" to (fingerprint?.type ?: ""), "sni" to (sni ?: ""),
+                    "carrier" to carrier.type, "family" to family.flag,
                     "gatewayLearned" to (!gateway.isNullOrEmpty()).toString(),
                     "provenPeers" to boundedPeers.size.toString(),
                 ),
@@ -2158,12 +2659,21 @@ object AetherSupervisor {
         // teaches the name the same way, never a peer the
         // store could not pin or match again.
         val peer = combo.peer?.let { canonicalGateway(it) }
-        if (combo.sni !in SNIS ||
+        val carrier = Carrier.values().firstOrNull { it.type == combo.carrier } ?: return
+        if (combo.family != "both" && combo.family != "v4" &&
+            combo.family != "v6"
+        ) {
+            return
+        }
+        // WireGuard ghosts name no SNI or fingerprint;
+        // MASQUE ghosts must name a real rotation pair.
+        if (carrier == Carrier.WG) {
+            if (combo.sni.isNotEmpty() || combo.fingerprint.isNotEmpty()) return
+        } else if (combo.sni !in SNIS ||
             AetherFingerprint.fromString(combo.fingerprint) == null
         ) {
             return
         }
-        val carrier = Carrier.values().firstOrNull { it.type == combo.carrier } ?: return
         runCatching {
             val workDir = File(context.filesDir, "aether").apply { mkdirs() }
             val file = learnedFile(workDir)
@@ -2177,10 +2687,12 @@ object AetherSupervisor {
                 org.json.JSONObject()
             }
             val entry = root.optJSONObject(key) ?: org.json.JSONObject()
-            val carrierObj = if (carrier == Carrier.H2) {
-                entry
-            } else {
-                entry.optJSONObject("h3") ?: org.json.JSONObject().also { entry.put("h3", it) }
+            val carrierObj = when (carrier) {
+                Carrier.H2 -> entry
+                Carrier.H3_STUN -> entry.optJSONObject("h3")
+                    ?: org.json.JSONObject().also { entry.put("h3", it) }
+                Carrier.WG -> entry.optJSONObject("wg")
+                    ?: org.json.JSONObject().also { entry.put("wg", it) }
             }
             // Bounded evidence list: the old single record
             // migrates in on read, exact-combination and
@@ -2191,12 +2703,12 @@ object AetherSupervisor {
             // until a winner joins it.
             val nowMs = System.currentTimeMillis()
             val records = GhostEntryGuard.MemoryEvidence.recordGhost(
-                parseGhostRecords(carrierObj),
+                parseGhostRecords(carrierObj, carrier),
                 combo.copy(peer = peer),
                 nowMs,
             )
             val evidence = GhostEntryGuard.memoryRecord(
-                records, combo.sni, combo.fingerprint, peer,
+                records, combo.sni, combo.fingerprint, peer, combo.family,
             )!!
             carrierObj.put("ghosts", ghostRecordsJson(records))
             carrierObj.remove("ghost")
@@ -2236,7 +2748,8 @@ object AetherSupervisor {
             LivingLog.log(
                 "ENTRY", "ghost combination recorded",
                 mapOf(
-                    "carrier" to carrier.type, "sni" to combo.sni,
+                    "carrier" to carrier.type, "family" to combo.family,
+                    "sni" to combo.sni,
                     "fingerprint" to combo.fingerprint,
                     "peer" to if (peer != null) "known" else "name-only",
                     "incidents" to evidence.incidents.toString(),
@@ -2259,8 +2772,8 @@ object AetherSupervisor {
         context: Context,
         binary: File,
         workDir: File,
-        sni: String,
-        fingerprint: AetherFingerprint,
+        sni: String?,
+        fingerprint: AetherFingerprint?,
         peer: String? = null,
         spawnNetworkKey: String? = null,
         carrier: Carrier = Carrier.H2,
@@ -2271,7 +2784,23 @@ object AetherSupervisor {
         avoidance: GhostEntryGuard.Avoidance = GhostEntryGuard.Avoidance.EMPTY,
         scanMode: String = "balanced",
         reconnectFlag: String = "--quick-reconnect",
+        family: IpFamily = IpFamily.BOTH,
     ): Pair<Process, SpawnState>? {
+        // MASQUE without its name or shape, or WireGuard
+        // asked for the both road it never runs, is a plan
+        // bug: refuse the spawn instead of inventing flags.
+        if (carrier != Carrier.WG && (sni == null || fingerprint == null)) {
+            LivingLog.log(
+                "ENTRY", "aether spawn refused, MASQUE plan without sni or fingerprint",
+                mapOf("carrier" to carrier.type, "family" to family.flag),
+            )
+            return null
+        }
+        val effectiveFamily = if (carrier == Carrier.WG && family == IpFamily.BOTH) {
+            IpFamily.V6
+        } else {
+            family
+        }
         var spawnedProc: Process? = null
         var spawnedState: SpawnState? = null
         return try {
@@ -2299,31 +2828,55 @@ object AetherSupervisor {
                     // the ClientHello whole. WayOut passed the flag
                     // unconditionally from build abe304d5 on a judgment
                     // call; that call is reversed, the profile rules.
-                    addAll(
-                        listOf(
-                            "--bind", "127.0.0.1:$PORT",
-                            "--protocol", "masque",
-                            "--scan", scanMode,
-                            "--ip", "both",
-                            "--masque-sni", sni,
-                        ),
-                    )
-                    // Carrier, PattNG's exact shape: h2 is the
-                    // explicit flag; h3 is its absence, with
-                    // --opener stun after the fingerprint
-                    // arguments below (post 266's prescription,
-                    // not auto: no QUIC v2 bait, no no-STUN
-                    // scan variant). --ip both stays on both
-                    // carriers, one variable changed at a time;
-                    // post 266 proves IPv4 and both includes it.
-                    if (carrier == Carrier.H2) add("--h2")
-                    // The attempt's ClientHello shape: PattNG's
-                    // fingerprint arguments, in its MASQUE section,
-                    // shaping the MASQUE handshakes and the WARP API
-                    // calls alike.
-                    addAll(fingerprint.arguments)
-                    if (carrier == Carrier.H3_STUN) {
-                        addAll(listOf("--opener", "stun"))
+                    if (carrier == Carrier.WG) {
+                        // WireGuard, exact and bare: protocol
+                        // wg, ironclad scan, the forced family,
+                        // and nothing else. No MASQUE SNI, no
+                        // fingerprint, no opener, no noize:
+                        // those shape a ClientHello this road
+                        // never sends. No explicit gateway
+                        // list either; a remembered peer, when
+                        // one rides below, is the only endpoint
+                        // named, exactly as on MASQUE.
+                        addAll(
+                            listOf(
+                                "--bind", "127.0.0.1:$PORT",
+                                "--protocol", "wg",
+                                "--scan", "ironclad",
+                                "--ip", effectiveFamily.flag,
+                            ),
+                        )
+                    } else {
+                        addAll(
+                            listOf(
+                                "--bind", "127.0.0.1:$PORT",
+                                "--protocol", "masque",
+                                "--scan", scanMode,
+                                "--ip", effectiveFamily.flag,
+                                "--masque-sni", sni!!,
+                            ),
+                        )
+                        // Carrier, PattNG's exact shape: h2 is
+                        // the explicit flag; h3 is its
+                        // absence, with --opener stun after
+                        // the fingerprint arguments below
+                        // (post 266's prescription, not auto:
+                        // no QUIC v2 bait, no no-STUN scan
+                        // variant). --ip both stays on the
+                        // standing lead on both carriers, one
+                        // variable changed at a time; post 266
+                        // proves IPv4 and both includes it.
+                        // Forced v4 and v6 change only --ip.
+                        if (carrier == Carrier.H2) add("--h2")
+                        // The attempt's ClientHello shape:
+                        // PattNG's fingerprint arguments, in
+                        // its MASQUE section, shaping the
+                        // MASQUE handshakes and the WARP API
+                        // calls alike.
+                        addAll(fingerprint!!.arguments)
+                        if (carrier == Carrier.H3_STUN) {
+                            addAll(listOf("--opener", "stun"))
+                        }
                     }
                     // PattNG's endpoint, in its buildArguments place:
                     // after the fingerprint arguments, before
@@ -2345,15 +2898,25 @@ object AetherSupervisor {
             LivingLog.log(
                 "ENTRY", "aether spawn",
                 mapOf(
-                    "sni" to sni,
+                    "sni" to if (carrier == Carrier.WG) "" else (sni ?: ""),
                     "carrier" to carrier.type,
-                    "fingerprint" to fingerprint.name,
+                    "family" to effectiveFamily.flag,
+                    "fingerprint" to if (carrier == Carrier.WG) {
+                        ""
+                    } else {
+                        fingerprint?.name ?: ""
+                    },
                     "peer" to if (peer != null) "remembered" else "scan",
-                    "args" to "bind,masque,scan-$scanMode,ip-both,masque-sni," +
-                        (if (carrier == Carrier.H2) "h2," else "") +
-                        "fingerprint," +
-                        (if (carrier == Carrier.H3_STUN) "opener-stun," else "") +
-                        reconnectFlag.removePrefix("--"),
+                    "args" to if (carrier == Carrier.WG) {
+                        "bind,wg,scan-ironclad,ip-${effectiveFamily.flag}," +
+                            reconnectFlag.removePrefix("--")
+                    } else {
+                        "bind,masque,scan-$scanMode,ip-${effectiveFamily.flag},masque-sni," +
+                            (if (carrier == Carrier.H2) "h2," else "") +
+                            "fingerprint," +
+                            (if (carrier == Carrier.H3_STUN) "opener-stun," else "") +
+                            reconnectFlag.removePrefix("--")
+                    },
                     "startSeq" to seq.toString(), "attempt" to attempt.toString(),
                     "reason" to reason, "callerFn" to callerFn,
                 ),
@@ -2362,8 +2925,11 @@ object AetherSupervisor {
             spawnedProc = proc
             val state = SpawnState(
                 spawnGen.incrementAndGet(), spawnNetworkKey, carrier,
-                avoidance = avoidance, sni = sni,
-                fingerprint = fingerprint, pinnedPeer = peer,
+                avoidance = avoidance,
+                sni = if (carrier == Carrier.WG) null else sni,
+                fingerprint = if (carrier == Carrier.WG) null else fingerprint,
+                pinnedPeer = peer,
+                family = effectiveFamily,
             )
             spawnedState = state
             LivingLog.log(
@@ -2401,6 +2967,7 @@ object AetherSupervisor {
                         runCatching {
                             if (!isCurrentSpawn(state, proc)) return@runCatching
                             state.sawOutput = true
+                            val lower = line.lowercase()
                             if (line.contains("address already in use", ignoreCase = true)) {
                                 state.bindFailed = true
                             }
@@ -2424,6 +2991,16 @@ object AetherSupervisor {
                                     state.gatewayEndpoint = newPeer
                                     lastGatewayEndpoint = newPeer
                                     lastGatewayHost = endpoint.host
+                                    // A named gateway is positive
+                                    // evidence on every road: the
+                                    // silent-attempt cuts must not
+                                    // kill a spawn that already
+                                    // selected its endpoint.
+                                    if (state.candidateCount == 0) {
+                                        state.candidateCount++
+                                        state.firstCandidateAtMs =
+                                            SystemClock.elapsedRealtime()
+                                    }
                                     // Core moved onto a peer this
                                     // incident condemned, after
                                     // greeting and before RX
@@ -2449,6 +3026,7 @@ object AetherSupervisor {
                                             "core moved to condemned peer before proof, signalling rejection",
                                             mapOf(
                                                 "carrier" to state.carrier.type,
+                                                "family" to state.family.flag,
                                                 "sni" to (state.sni ?: "none"),
                                                 "spawnGen" to state.gen.toString(),
                                             ),
@@ -2459,6 +3037,7 @@ object AetherSupervisor {
                                             fingerprint = state.fingerprint?.type ?: "",
                                             peer = newPeer,
                                             pinnedPeer = false,
+                                            family = state.family.flag,
                                         )
                                         runCatching {
                                             condemnedPeerMoveListener?.invoke(combo)
@@ -2482,12 +3061,29 @@ object AetherSupervisor {
                             // verdict ends the attempt at once
                             // instead of rescanning the same
                             // refused name inside one process.
-                            if (line.contains("scan mode=")) {
+                            // The scan clock is MASQUE's
+                            // candidate window. WireGuard has
+                            // no candidate-ping evidence, so
+                            // its scan line must not switch
+                            // off the no-evidence bound.
+                            if (state.carrier != Carrier.WG &&
+                                line.contains("scan mode=")
+                            ) {
                                 if (state.scanStartedAtMs == 0L) {
                                     state.scanStartedAtMs = SystemClock.elapsedRealtime()
                                 }
                             }
-                            if (line.contains("candidate ok")) {
+                            // Positive evidence: MASQUE
+                            // candidate pings, or a WireGuard
+                            // handshake actually moving. A
+                            // failed or timed-out handshake is
+                            // not progress and earns nothing.
+                            val wireGuardProgress = state.carrier == Carrier.WG &&
+                                lower.contains("handshake") &&
+                                !lower.contains("fail") &&
+                                !lower.contains("timeout") &&
+                                !lower.contains("timed out")
+                            if (line.contains("candidate ok") || wireGuardProgress) {
                                 state.candidateCount++
                                 if (state.firstCandidateAtMs == 0L) {
                                     state.firstCandidateAtMs = SystemClock.elapsedRealtime()
@@ -2503,12 +3099,14 @@ object AetherSupervisor {
                                 state.tlsEstablished = true
                                 state.selectedDialStartedAtMs = 0L
                             }
-                            if (line.contains("no usable MASQUE gateway found") ||
+                            if ((lower.contains("no usable") &&
+                                    (lower.contains("gateway") ||
+                                        lower.contains("endpoint"))) ||
                                 line.contains("scan deadline reached")
                             ) {
                                 state.noGatewayVerdict = true
                             }
-                            if (line.contains("tunnel failed before validation")) {
+                            if (lower.contains("failed before validation")) {
                                 state.tunnelEndedBeforeValidation++
                             }
                             // 400 counting is h2-only
@@ -2531,11 +3129,18 @@ object AetherSupervisor {
                             // the batch reads it here.
                             if (line.contains("no PING response from edge") ||
                                 line.contains("MASQUE tunnel ended") ||
-                                line.contains("h2 keepalive timeout")
+                                line.contains("h2 keepalive timeout") ||
+                                lower.contains("wireguard tunnel ended") ||
+                                lower.contains("wg tunnel ended")
                             ) {
                                 state.tunnelDeathCount++
                             }
-                            if (line.contains("tunnel validated")) {
+                            if (line.contains("tunnel validated") ||
+                                (state.carrier == Carrier.WG &&
+                                    lower.contains("handshake") &&
+                                    (lower.contains("completed") ||
+                                        lower.contains("complete")))
+                            ) {
                                 state.tunnelValidatedCount++
                             }
                             exitlocReg.find(line)?.let {
@@ -3020,6 +3625,7 @@ object AetherSupervisor {
         runningFingerprint = null
         runningCarrier = null
         runningPinnedPeer = null
+        runningFamily = IpFamily.BOTH
         var interrupted = false
         runCatching { proc.destroy() }
         if (!waitForExit(proc, 2_000L) { interrupted = true }) {

@@ -153,4 +153,19 @@ class EngineAuditTest {
             ),
         )
     }
+
+    @Test
+    fun warpOnlyForcedFamilyAndWireGuardEscapeStand() {
+        val supervisor = source("AetherSupervisor.kt")
+        assertTrue(supervisor.contains("WG(\"wg\")"))
+        assertTrue(supervisor.contains("\"--protocol\", \"wg\""))
+        assertTrue(supervisor.contains("\"--scan\", \"ironclad\""))
+        assertTrue(supervisor.contains("preferredCarrier: Carrier? = null"))
+        assertTrue(supervisor.contains("fun entryStatus(): EntryStatus?"))
+        val engine = source("Engine.kt")
+        assertTrue(engine.contains("const val WARP_CODE: String = \"WARP\""))
+        assertTrue(engine.contains("fun entryStatusText(): String?"))
+        val core = source("CoreManager.kt")
+        assertTrue(core.contains("internal fun startServingWarpOnly("))
+    }
 }

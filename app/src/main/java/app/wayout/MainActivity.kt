@@ -347,6 +347,7 @@ class MainActivity : Activity() {
     // append new steps live and keep the list pinned to the newest.
     private var historySession: SheetSession? = null
     private var historyList: LinearLayout? = null
+    private var historyEntryView: TextView? = null
     private var historyScroll: ScrollView? = null
     private var historyRendered: List<NarrationStep> = emptyList()
     // Auto-scroll state for the open sheet (user order
@@ -4104,6 +4105,8 @@ class MainActivity : Activity() {
                 setVisibilityIfChanged(liveDot, View.INVISIBLE)
                 val selected = Countries.of(selectedCodeSnapshot)
                 when {
+                    selectedCodeSnapshot == Engine.WARP_CODE ->
+                        setTextIfChanged(line1View, "WARP only")
                     selectedCodeSnapshot == Engine.SAVED_CODE ->
                         setTextIfChanged(line1View, "Saved exits")
                     selected != null -> setRawTextIfChanged(
@@ -4161,9 +4164,12 @@ class MainActivity : Activity() {
         }
         // Country card. The flag wash follows the country
         // the card names: a specific selection previews its
-        // flag, Automatic and the pools show the proven
-        // exit while connected, and no country means the
-        // plain card. When the wash stands for the named
+        // flag, Automatic, WARP only and the pools show the
+        // proven exit while connected, and no country means
+        // the plain card. WARP only names no country, so it
+        // rides the Automatic road here exactly: plain
+        // before proof, the proven exit's flag after it.
+        // When the wash stands for the named
         // country the flag emoji leaves the value, so the
         // flag never appears twice.
         val selected = Countries.of(selectedCodeSnapshot)
@@ -4175,6 +4181,8 @@ class MainActivity : Activity() {
         )
         if (::flagWashView.isInitialized) flagWashView.show(washCode)
         when {
+            selectedCodeSnapshot == Engine.WARP_CODE ->
+                setTextIfChanged(countryValueView, "WARP only")
             selectedCodeSnapshot == Engine.SAVED_CODE ->
                 setTextIfChanged(countryValueView, "Saved exits")
             selected != null && washCode == FlagWashPolicy.normalize(
@@ -11103,10 +11111,11 @@ class MainActivity : Activity() {
         }
 
     // ---------------------------------------------------------- country, saved exits, subscriptions
-    // One sheet, three pools: Automatic, a chosen country, or
-    // Saved. Selection is staged in the preserved country state
-    // across rotation; applying it is Engine's next search,
-    // never a direct dial from this screen.
+    // One sheet: WARP only first, then Saved, Subscriptions,
+    // Automatic and a chosen country. Selection is staged in
+    // the preserved country state across rotation; applying
+    // it is Engine's next search, never a direct dial from
+    // this screen.
     private fun showCountryDialog() {
         if (countrySheetOpen) return
         countrySheetOpen = true
@@ -11135,6 +11144,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S1))
         })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(warpOnlyEntry(session))
         list.addView(savedExitsEntry(session))
         list.addView(subscriptionsEntry(session))
         list.addView(countryRow(session, null, "🌐 Automatic", "Any country. Random order, first that answers serves."))
@@ -11497,6 +11507,161 @@ class MainActivity : Activity() {
         )
         submenuWrappers[body] = wrapper
         return wrapper
+    }
+
+    /**
+     * WARP only, first in the sheet, above Saved exits: the
+     * Saved header shape copied, select area and chevron
+     * apart. Tapping the header's select area chooses WARP
+     * only and dismisses; the chevron opens the explanation
+     * and the preferred protocol rows. A protocol row sets
+     * the preference first, then selects WARP only and
+     * dismisses, so a live switch in Engine reads the new
+     * preference, never the one it replaces.
+     */
+    private fun warpOnlyEntry(session: SheetSession): View {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPaddingRelative(dp(DesignTokens.Space.S2), 0, 0, dp(DesignTokens.Space.S1))
+        }
+        body.addView(TextView(this).apply {
+            text = L10n.t(
+                "Traffic leaves through WARP alone, with no chained exit config. " +
+                    "The exit country is whatever WARP assigns and cannot be chosen. " +
+                    "Your preferred protocol is tried first, and the others follow " +
+                    "if it cannot carry the traffic. Automatic, with a chained " +
+                    "exit, remains the default elsewhere.",
+            )
+            gravity = Gravity.START
+            textSize = DesignTokens.Type.Detail
+            setTextColor(palette.onSurfaceVariant)
+            setLineSpacing(0f, 1.2f)
+            setPadding(dp(DesignTokens.Space.S1), dp(8), dp(DesignTokens.Space.S1), dp(8))
+        })
+        body.addView(TextView(this).apply {
+            text = L10n.t("Preferred protocol")
+            gravity = Gravity.START
+            textSize = DesignTokens.Type.Small
+            typeface = rajdhaniBold
+            setTextColor(palette.onSurfaceVariant)
+            setPadding(dp(DesignTokens.Space.S1), dp(8), dp(DesignTokens.Space.S1), 0)
+        })
+        val preferred = Engine.warpProtocol(this)
+        val protocols = listOf(
+            Engine.WarpProtocol.AUTOMATIC to "Automatic",
+            Engine.WarpProtocol.MASQUE_H2 to "MASQUE h2",
+            Engine.WarpProtocol.MASQUE_H3 to "MASQUE h3",
+            Engine.WarpProtocol.WIREGUARD to "WireGuard",
+        )
+        for ((protocol, label) in protocols) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(DesignTokens.Component.MinTouchDp)
+                setPadding(dp(DesignTokens.Space.S1), dp(8), dp(DesignTokens.Space.S1), dp(8))
+                val states = StateListDrawable()
+                states.addState(intArrayOf(android.R.attr.state_pressed), rounded(palette.surfaceContainerHigh, DesignTokens.Radius.Chip))
+                states.addState(intArrayOf(), rounded(Color.TRANSPARENT, DesignTokens.Radius.Chip))
+                background = states
+                contentDescription = L10n.t(label) +
+                    if (preferred == protocol) L10n.t(", selected") else ""
+                setHapticClickListener {
+                    Engine.setWarpProtocol(this@MainActivity, protocol)
+                    Engine.setCountry(this@MainActivity, Engine.WARP_CODE)
+                    session.dismiss()
+                    refresh()
+                }
+            }
+            addPressScale(row)
+            row.addView(selectedCheckSlot(preferred == protocol))
+            row.addView(
+                TextView(this).apply {
+                    text = L10n.t(label)
+                    gravity = Gravity.START
+                    textSize = DesignTokens.Type.Body
+                    setTextColor(palette.onSurface)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            body.addView(row)
+        }
+        val chevron = ImageView(this).apply {
+            setImageResource(R.drawable.ic_chevron)
+            setColorFilter(palette.onSurfaceVariant)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = rounded(palette.surfaceContainerHigh, DesignTokens.Radius.Full)
+            contentDescription = L10n.t("Show WARP only options")
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(DesignTokens.Component.MinTouchDp)
+            setPadding(dp(DesignTokens.Space.S1), dp(12), dp(DesignTokens.Space.S1), dp(12))
+            val states = StateListDrawable()
+            states.addState(intArrayOf(android.R.attr.state_pressed), rounded(palette.surfaceContainerHigh, DesignTokens.Radius.Chip))
+            states.addState(intArrayOf(), rounded(Color.TRANSPARENT, DesignTokens.Radius.Chip))
+            background = states
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(this).apply {
+            text = L10n.t("WARP only")
+            gravity = Gravity.START
+            textSize = DesignTokens.Type.Body
+            typeface = rajdhaniBold
+            setTextColor(palette.onSurface)
+        })
+        texts.addView(TextView(this).apply {
+            text = L10n.t("No exit config. Straight through WARP.")
+            gravity = Gravity.START
+            textSize = DesignTokens.Type.Small
+            setTextColor(palette.onSurfaceVariant)
+        })
+        texts.setHapticClickListener {
+            Engine.setCountry(this@MainActivity, Engine.WARP_CODE)
+            session.dismiss()
+            refresh()
+        }
+        header.addView(
+            selectedCheckSlot(Engine.selectedCountryCode == Engine.WARP_CODE),
+        )
+        header.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        chevron.setHapticClickListener {
+            val opening = submenuOpen[body] != true &&
+                body.visibility != View.VISIBLE || submenuOpen[body] == false
+            animateSubmenuBody(body, opening)
+            preservedCountry = preservedCountry?.copy(warpExpanded = opening)
+            chevron.contentDescription = L10n.t(
+                if (opening) "Hide WARP only options" else "Show WARP only options"
+            )
+            chevron.animate().rotation(if (opening) 180f else 0f)
+                        .setDuration(
+                            // Proportional to the turn left,
+                            // in sync with the body reveal.
+                            ((if (opening) {
+                                DesignTokens.Motion.ExpandMs
+                            } else {
+                                DesignTokens.Motion.CollapseMs
+                            }) * kotlin.math.abs(
+                                (if (opening) 180f else 0f) -
+                                    chevron.rotation,
+                            ) / 180f).toLong().coerceAtLeast(80L),
+                        )
+                .setInterpolator(
+                    if (opening) DesignTokens.Motion.emphasized()
+                    else DesignTokens.Motion.emphasizedAccelerate(),
+                ).start()
+        }
+        header.addView(chevron, LinearLayout.LayoutParams(dp(DesignTokens.Component.MinTouchDp), dp(DesignTokens.Component.MinTouchDp)))
+        container.addView(header)
+        container.addView(body)
+        if (preservedCountry?.warpExpanded == true) {
+            body.visibility = View.VISIBLE
+            chevron.rotation = 180f
+            chevron.contentDescription = L10n.t("Hide WARP only options")
+        }
+        return container
     }
 
     /**
@@ -12913,6 +13078,19 @@ class MainActivity : Activity() {
         val session = SheetSession(DesignTokens.Component.SheetDefaultFraction, DesignTokens.Component.SheetFullscreenFraction)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(sheetTitle("Session steps"))
+        // The live actual entry under the title: protocol,
+        // IP and port as Engine reports them, hidden while
+        // no entry stands. updateOpenHistorySheet keeps it
+        // current on the refresh cadence.
+        val entryView = TextView(this).apply {
+            gravity = Gravity.START
+            textDirection = View.TEXT_DIRECTION_LTR
+            textSize = DesignTokens.Type.Detail
+            setTextColor(palette.onSurfaceVariant)
+            setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S1))
+            visibility = View.GONE
+        }
+        content.addView(entryView)
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // Bottom reserve for the last row: the sheet's own bottom
@@ -12926,6 +13104,8 @@ class MainActivity : Activity() {
         content.addView(list)
         historySession = session
         historyList = list
+        historyEntryView = entryView
+        renderHistoryEntryLine(entryView)
         historyRendered = emptyList()
         // Registered before show: a failed show fires dismissal
         // bookkeeping at once, and a callback added after it
@@ -12935,6 +13115,7 @@ class MainActivity : Activity() {
             if (historySession === session) {
                 historySession = null
                 historyList = null
+                historyEntryView = null
                 historyScroll = null
                 historyRendered = emptyList()
                 resetHistoryAutoScrollState()
@@ -13326,10 +13507,33 @@ class MainActivity : Activity() {
      * list stays pinned to the newest entry. Called from refresh(),
      * the same cadence that updates the pill.
      */
+    /**
+     * The actual entry line under the Session steps title,
+     * straight from Engine: protocol, IP and port of the
+     * entry carrying traffic now, hidden while Engine
+     * reports none. The line is Latin jargon and digits,
+     * so it stands in an LTR isolate inside the sheet's
+     * own direction and never reverses in Persian.
+     */
+    private fun renderHistoryEntryLine(view: TextView) {
+        val line = Engine.entryStatusText()?.takeIf { it.isNotBlank() }
+        if (line == null) {
+            setVisibilityIfChanged(view, View.GONE)
+            return
+        }
+        setRawTextIfChanged(view, "${BidiPolicy.LRI}$line${BidiPolicy.PDI}")
+        setVisibilityIfChanged(view, View.VISIBLE)
+    }
+
     private fun updateOpenHistorySheet() {
         val list = historyList ?: return
         val session = historySession ?: return
         if (session.isDismissed) return
+        // The entry line updates on every pass, steps or
+        // no steps: the entry can change gateway, protocol
+        // or port without a narration step landing beside
+        // it, and a stale line would name a dead road.
+        historyEntryView?.let { renderHistoryEntryLine(it) }
         val steps = Engine.narrationHistory
         if (steps == historyRendered) return
         val shift = HistoryAutoScroll.windowShift(historyRendered, steps)
@@ -17000,6 +17204,9 @@ class MainActivity : Activity() {
             // its config rows stand rendered, across rotation.
             val openSubscriptionId: String? = null,
             val openSubscriptionShown: Int = 200,
+            // The WARP only explanation and protocol rows
+            // stand open across rotation, like Saved.
+            val warpExpanded: Boolean = false,
         )
 
         private data class PreservedAddSubscription(
