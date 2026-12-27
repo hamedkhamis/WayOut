@@ -49,6 +49,20 @@ class VisualFixTest {
         assertFalse(main.contains("pctH(0.02f))\n        val content"))
         assertTrue(main.split("registerEndPaddedScroll(scroll)").size >= 3)
         assertTrue(main.split("registerEndPaddedFooter(").size >= 3)
+        // Continuous fling in every sheet menu (device
+        // report 2026-12-27): maximum is judged by lift,
+        // never height against the window, and one virtual
+        // fling crosses sheet expansion into content up
+        // and content top into sheet shrink and close
+        // down, instead of momentum dying at finger lift.
+        assertTrue(main.contains("val nestedAtMax: Boolean get() = liftPx >= maxLiftPx - 1f"))
+        assertFalse(main.contains("currentHeightPx >= maxHeightPx"))
+        assertFalse(main.contains("currentHeightPx < maxHeightPx"))
+        assertTrue(main.contains("override fun fling(velocityY: Int)"))
+        assertTrue(main.contains("override fun computeScroll()"))
+        assertTrue(main.contains("val leftover = session.applyNestedDelta(delta.toFloat())"))
+        assertTrue(main.contains("session.applyNestedDelta(-sheetDelta.toFloat())"))
+        assertTrue(main.contains("fling((-velocityY).roundToInt())"))
         assertTrue(main.contains("root.minimumHeight = layoutDp("))
         // Cards over the hero glow in both languages:
         // the landscape scroll wrapper carries the column.

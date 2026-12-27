@@ -5424,7 +5424,14 @@ class MainActivity : Activity() {
         fun shouldConsumeNested(up: Boolean, contentScrollY: Int): Boolean {
             if (dismissing) return false
             return if (up) {
-                sheet.translationY > 0f || currentHeightPx < maxHeightPx
+                // Judged by lift, never by height against
+                // maxHeightPx: a fullscreen sheet at maximum
+                // lift stands window minus navigation inset
+                // tall, so height never reached the window
+                // height, every upward swipe was taken over
+                // by hand, and release settled instead of
+                // flinging (device report 2026-12-27).
+                sheet.translationY > 0f || liftPx < maxLiftPx - 1f
             } else {
                 // Downward at the content top always
                 // belongs to the sheet, growing or not:
@@ -5458,8 +5465,21 @@ class MainActivity : Activity() {
             return if (leftover > 0f) leftover.roundToInt() else 0
         }
 
-        /** True once the sheet sits at its maximum height. */
-        val nestedAtMax: Boolean get() = currentHeightPx >= maxHeightPx
+        /** True once the sheet sits at its maximum lift. */
+        val nestedAtMax: Boolean get() = liftPx >= maxLiftPx - 1f
+
+        /** Lift travel still open upward, for the fling bound. */
+        val nestedUpTravelPx: Float
+            get() = (maxLiftPx - liftPx).coerceAtLeast(0f)
+
+        /** Lift travel still open downward to full exit. */
+        val nestedDownTravelPx: Float
+            get() = (liftPx + dismissTravelPx).coerceAtLeast(0f)
+
+        /** True while the sheet stands between rest heights. */
+        val nestedBetweenRests: Boolean
+            get() = liftPx > 1f && liftPx < maxLiftPx - 1f ||
+                liftPx < -1f
     }
 
     /**
@@ -5615,6 +5635,94 @@ class MainActivity : Activity() {
         private val slopPx: Int =
             ViewConfiguration.get(this@MainActivity).scaledTouchSlop
 
+        // One continuous fling across sheet and content
+        // (device report 2026-12-27: momentum stopped at
+        // finger lift in every menu). The platform fling
+        // scrolls content alone and dies at its edges, and
+        // the sheet settle expands or shrinks alone and
+        // dies at its rest, so a flick that crossed from
+        // one to the other stopped dead at the seam. This
+        // scroller runs one virtual position instead:
+        // upward travel expands the sheet first and the
+        // leftover scrolls content, downward travel
+        // scrolls content to its top first and the
+        // leftover shrinks then closes the sheet, all at
+        // the finger's release velocity with platform
+        // friction, no stop and restart at the seam.
+        private val flingScroller = OverScroller(this@MainActivity)
+        private var flingLastY = 0
+        private var flingDirection = 0
+
+        private fun maxScrollYPx(): Int {
+            val range = computeVerticalScrollRange()
+            val extent = computeVerticalScrollExtent()
+            return (range - extent).coerceAtLeast(0)
+        }
+
+        override fun fling(velocityY: Int) {
+            if (velocityY == 0 || height == 0) return
+            val upTravel = session.nestedUpTravelPx.roundToInt() +
+                (maxScrollYPx() - scrollY).coerceAtLeast(0)
+            val downTravel = scrollY +
+                session.nestedDownTravelPx.roundToInt()
+            val bound = if (velocityY > 0) upTravel else downTravel
+            if (bound <= 0) return
+            flingDirection = if (velocityY > 0) 1 else -1
+            flingLastY = 0
+            flingScroller.fling(
+                0, 0, 0, velocityY,
+                0, 0, -downTravel, upTravel,
+            )
+            postInvalidateOnAnimation()
+        }
+
+        private fun abortFling() {
+            if (!flingScroller.isFinished) flingScroller.abortAnimation()
+            flingDirection = 0
+        }
+
+        override fun computeScroll() {
+            super.computeScroll()
+            if (flingScroller.isFinished) return
+            if (!flingScroller.computeScrollOffset()) {
+                finishFling()
+                return
+            }
+            val y = flingScroller.currY
+            val delta = y - flingLastY
+            flingLastY = y
+            if (delta > 0) {
+                val leftover = session.applyNestedDelta(delta.toFloat())
+                if (leftover > 0) scrollBy(0, leftover)
+            } else if (delta < 0) {
+                val contentDelta = minOf(scrollY, -delta)
+                if (contentDelta > 0) scrollBy(0, -contentDelta)
+                val sheetDelta = -delta - contentDelta
+                if (sheetDelta > 0) {
+                    session.applyNestedDelta(-sheetDelta.toFloat())
+                }
+            }
+            postInvalidateOnAnimation()
+        }
+
+        private fun finishFling() {
+            val direction = flingDirection
+            flingDirection = 0
+            if (direction == 0 || session.isDismissed) return
+            // Momentum spent between rests settles to the
+            // nearer rest; momentum that carried the sheet
+            // to its exit travel closes it. At maximum or
+            // at rest with content scrolled, nothing moves.
+            if (session.nestedDownTravelPx <= 1f) {
+                session.settleRelease(session.minFlingVelocity + 1f)
+            } else if (session.nestedBetweenRests) {
+                session.settleRelease(0f)
+            }
+        }
+
+        /** The history glide owns the platform scroller after this. */
+        fun abortSheetFling() = abortFling()
+
         /**
          * The real end of a gesture on this list, with the
          * finger's velocity in the ScrollView.fling sign
@@ -5649,6 +5757,7 @@ class MainActivity : Activity() {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    abortFling()
                     activePointerId = event.getPointerId(0)
                     lastRawY = event.rawY
                     totalDrag = 0f
@@ -5806,7 +5915,15 @@ class MainActivity : Activity() {
                         onRealTouchEnd?.invoke(0f, true)
                         return true
                     }
-                    if (session.nestedAtMax && velocityY < -session.minFlingVelocity) {
+                    if (kotlin.math.abs(velocityY) >
+                        session.minFlingVelocity
+                    ) {
+                        // One fling across the seam both ways:
+                        // up expands then scrolls, down
+                        // shrinks then closes, at the
+                        // finger's velocity. Settling the
+                        // sheet alone stopped the sweep at
+                        // finger lift (2026-12-27).
                         fling((-velocityY).roundToInt())
                     } else {
                         session.settleRelease(velocityY)
@@ -13137,7 +13254,9 @@ class MainActivity : Activity() {
                     historyAutoScrollSuperseded = false
                     historyAutoScrollTargetY = max
                     historyAutoScrollLastY = scroll.scrollY
-                    scroll.smoothScrollTo(0, max)
+                    (scroll as? SheetScrollView)?.abortSheetFling()
+                    (scroll as? SheetScrollView)?.abortSheetFling()
+                scroll.smoothScrollTo(0, max)
                 } else {
                     // A jump cannot abort a ScrollView
                     // scroller, so a glide still running (its
