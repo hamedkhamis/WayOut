@@ -63,6 +63,17 @@ class VisualFixTest {
         assertTrue(main.contains("val leftover = session.applyNestedDelta(delta.toFloat())"))
         assertTrue(main.contains("session.applyNestedDelta(-sheetDelta.toFloat())"))
         assertTrue(main.contains("fling((-velocityY).roundToInt())"))
+        // No dead second after closing a menu (device
+        // report 2026-12-27): both leaving windows stop
+        // eating touches at exit start, and a downward
+        // fling finishes the moment the sheet reaches
+        // its exit travel instead of decaying unseen
+        // over the app.
+        assertTrue(
+            main.split("FLAG_NOT_TOUCHABLE").size == 3,
+        )
+        assertTrue(main.contains("session.nestedDownTravelPx <= 1f"))
+        assertTrue(main.contains("velocityY == 0 || height == 0 || session.isDismissed"))
         assertTrue(main.contains("root.minimumHeight = layoutDp("))
         // Cards over the hero glow in both languages:
         // the landscape scroll wrapper carries the column.

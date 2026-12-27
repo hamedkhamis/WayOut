@@ -4896,6 +4896,16 @@ class MainActivity : Activity() {
             }
             dismissing = true
             noteDismissStarted()
+            // The leaving window stops eating touches at
+            // once (device report 2026-12-27: no button
+            // answered for about a second after closing a
+            // menu). The exit animation still runs its
+            // full course over the app, but taps land on
+            // the app under it from this frame, never on
+            // the invisible full-screen scrim.
+            dialog.window?.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            )
             if (!ValueAnimator.areAnimatorsEnabled()) {
                 runCatching { dialog.dismiss() }
                 noteDismissed()
@@ -5660,7 +5670,7 @@ class MainActivity : Activity() {
         }
 
         override fun fling(velocityY: Int) {
-            if (velocityY == 0 || height == 0) return
+            if (velocityY == 0 || height == 0 || session.isDismissed) return
             val upTravel = session.nestedUpTravelPx.roundToInt() +
                 (maxScrollYPx() - scrollY).coerceAtLeast(0)
             val downTravel = scrollY +
@@ -5701,6 +5711,25 @@ class MainActivity : Activity() {
                 if (sheetDelta > 0) {
                     session.applyNestedDelta(-sheetDelta.toFloat())
                 }
+            }
+            // A downward fling that carried the sheet to
+            // its exit travel is done, however much
+            // momentum the scroller still holds: letting
+            // it decay unseen kept the full-screen dialog
+            // window over the app, eating every tap for
+            // about a second after the menu had visibly
+            // closed (device report 2026-12-27). Finish
+            // now; finishFling dismisses from here.
+            if (flingDirection < 0 &&
+                session.nestedDownTravelPx <= 1f
+            ) {
+                flingScroller.abortAnimation()
+                finishFling()
+                return
+            }
+            if (session.isDismissed) {
+                abortFling()
+                return
             }
             postInvalidateOnAnimation()
         }
@@ -6418,6 +6447,13 @@ class MainActivity : Activity() {
             }
             dismissing = true
             noteDismissStarted()
+            // Same touch road as the sheets: the leaving
+            // panel window stops eating touches at exit
+            // start, so the app under it answers taps
+            // while the fade runs (2026-12-27).
+            dialog.window?.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            )
             if (!ValueAnimator.areAnimatorsEnabled()) {
                 runCatching { dialog.dismiss() }
                 noteDismissed()
