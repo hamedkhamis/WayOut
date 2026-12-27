@@ -35,7 +35,12 @@ import kotlin.math.roundToInt
  * crossfade, which reduced motion makes instant.
  *
  * Flag artwork: yammadev/flag-icons (MIT), rasterized at
- * build time to 320px WebP under assets/flags. Decoding
+ * build time to 320px WebP under assets/flags. Iran alone
+ * never uses that bundle entry, because it carries the
+ * Islamic Republic emblem: the bundled 1050 by 600
+ * lion-and-sun vector is rasterized off the main thread at
+ * full detail and rides the same cache, fade and scrim.
+ * Decoding
  * runs off the main thread and one bitmap is cached, so
  * the wash never stalls a frame or holds the whole set.
  * In RTL the wash mirrors to the left end: the text start
@@ -136,8 +141,12 @@ class FlagWashView(
             // twin request a detach and reattach queued.
             if (clean != latestRequestedCode) return@execute
             val bitmap = cachedBitmap(clean) ?: try {
-                context.assets.open(FlagWashPolicy.assetName(clean)!!).use {
-                    BitmapFactory.decodeStream(it)
+                if (clean == "IR") {
+                    lionSunBitmap()
+                } else {
+                    context.assets.open(FlagWashPolicy.assetName(clean)!!).use {
+                        BitmapFactory.decodeStream(it)
+                    }
                 }
             } catch (e: Exception) {
                 null
@@ -160,6 +169,15 @@ class FlagWashView(
                 }
             }
         }
+    }
+
+    /** Full-detail raster of the lion-and-sun vector, decode thread only. */
+    private fun lionSunBitmap(): Bitmap {
+        val drawable = context.getDrawable(R.drawable.ic_flag_lion_sun)!!.mutate()
+        val bitmap = Bitmap.createBitmap(1050, 600, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+        drawable.draw(Canvas(bitmap))
+        return bitmap
     }
 
     private fun crossfadeTo(next: Bitmap?) {

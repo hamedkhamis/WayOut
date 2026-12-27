@@ -333,7 +333,8 @@ class ConnectionsUiTest {
         // App names carry no isolate; exit chip is one
         // RTL unit centered in the locale paragraph.
         assertTrue(page.contains("text = identity.second"))
-        assertTrue(page.contains("text = L10n.isolateRtl(exitChip)"))
+        assertTrue(page.contains("append(BidiPolicy.RLI)"))
+        assertTrue(page.contains("append(exitChip)"))
         // Footer mirrors as one centered row in Persian,
         // label centered in the locale paragraph.
         val footer = main.substringAfter("val footerText =")

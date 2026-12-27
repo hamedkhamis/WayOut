@@ -438,4 +438,32 @@ class VisualFixTest {
         assertTrue(main.contains("sheet.addView(\n            buttons,"))
         assertFalse(main.contains("sheet.addView(buttons)"))
     }
+
+    @Test
+    fun iranLionSunEverywhereAndWarpSentenceTrimmed() {
+        val main = source("MainActivity.kt")
+        val wash = source("FlagWashView.kt")
+        val l10n = source("L10n.kt")
+        // Both screenshot flags: status label and exit-card
+        // wash stand the bundled lion-and-sun vector, never
+        // the Iran emoji or the bundled ir.webp emblem.
+        assertTrue(main.contains("R.drawable.ic_flag_lion_sun"))
+        assertTrue(main.contains("private fun countryFlagLabel("))
+        assertTrue(main.contains("setCountryFlagText("))
+        assertTrue(wash.contains("clean == \"IR\""))
+        assertTrue(wash.contains("Bitmap.createBitmap(1050, 600"))
+        assertTrue(wash.contains("R.drawable.ic_flag_lion_sun"))
+        assertFalse(main.contains("Countries.flagOf(exitCountrySnapshot)"))
+        assertFalse(main.contains("selected.flag"))
+        assertFalse(main.contains("country.flag"))
+        // WARP explanation ends at preferred-protocol
+        // fallback in English and every translation.
+        assertFalse(main.contains("remains the default elsewhere"))
+        assertFalse(l10n.contains("remains the default elsewhere"))
+        assertFalse(l10n.contains("در جاهای دیگر پیش‌فرض می‌ماند"))
+        assertFalse(l10n.contains("其他地方仍默认"))
+        assertFalse(l10n.contains("В остальных местах по умолчанию"))
+        assertTrue(l10n.contains("approximate location, so the exit country"))
+        assertFalse(l10n.contains("whatever WARP assigns"))
+    }
 }

@@ -50,6 +50,7 @@ import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
+import android.text.style.ImageSpan
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -637,6 +638,99 @@ class MainActivity : Activity() {
      */
     private fun setRawTextIfChanged(view: TextView, text: String) {
         if (view.text?.toString() != text) view.text = text
+    }
+
+    /**
+     * Iran never rides the regional-indicator emoji: that glyph
+     * is the Islamic Republic flag. Every app-generated Iran
+     * label carries the bundled high-detail lion-and-sun vector
+     * as an inline image instead, sized from the standing text
+     * so status, menus and sheets keep one flag shape at every
+     * font scale. Other countries keep their emoji flag.
+     */
+    private fun lionSunSpan(textSizePx: Float): ImageSpan {
+        val drawable = getDrawable(R.drawable.ic_flag_lion_sun)!!.mutate()
+        val height = (textSizePx * 0.86f).roundToInt().coerceAtLeast(1)
+        val width = (height * 1050f / 600f).roundToInt().coerceAtLeast(1)
+        drawable.setBounds(0, 0, width, height)
+        return ImageSpan(drawable, ImageSpan.ALIGN_CENTER)
+    }
+
+    private fun countryFlagLabel(
+        textSizePx: Float,
+        code: String?,
+        label: String,
+        separator: String = " ",
+    ): CharSequence {
+        val normalized = code?.trim()?.uppercase(Locale.ROOT)
+            ?.let { if (it == "UK") "GB" else it }
+        if (normalized != "IR") {
+            val flag = normalized?.let { Countries.flagOf(it) }.orEmpty()
+            return if (flag.isEmpty()) label else "$flag$separator$label"
+        }
+        return SpannableStringBuilder().apply {
+            append('\uFFFC')
+            setSpan(
+                lionSunSpan(textSizePx), 0, 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            append(separator).append(label)
+        }
+    }
+
+    private fun countryFlagLabel(
+        view: TextView,
+        code: String?,
+        label: String,
+        separator: String = " ",
+    ): CharSequence = countryFlagLabel(view.textSize, code, label, separator)
+
+    private fun setCountryFlagText(view: TextView, code: String?, label: String) {
+        val text = countryFlagLabel(view, code, label)
+        if (view.text?.toString() != text.toString()) view.text = text
+    }
+
+    private fun iranFlagSpanned(view: TextView, text: String): CharSequence =
+        iranFlagSpanned(view.textSize, text)
+
+    /** Bidi-isolate a spanned label without flattening its flag span. */
+    private fun isolateFlagLabel(value: CharSequence): CharSequence =
+        if (!L10n.isFa) {
+            value
+        } else {
+            SpannableStringBuilder().apply {
+                append(BidiPolicy.FSI)
+                append(value)
+                append(BidiPolicy.PDI)
+            }
+        }
+
+    /**
+     * A config or subscription name is external text and can
+     * carry the Iran emoji itself. Display copies swap that one
+     * glyph for the same lion-and-sun vector; the stored name,
+     * identity matching and logs never change.
+     */
+    private fun iranFlagSpanned(textSizePx: Float, text: String): CharSequence {
+        val iranEmoji = "\uD83C\uDDEE\uD83C\uDDF7"
+        if (!text.contains(iranEmoji)) return text
+        val out = SpannableStringBuilder()
+        var start = 0
+        while (true) {
+            val hit = text.indexOf(iranEmoji, start)
+            if (hit < 0) {
+                out.append(text.substring(start))
+                return out
+            }
+            out.append(text.substring(start, hit))
+            val spanStart = out.length
+            out.append('\uFFFC')
+            out.setSpan(
+                lionSunSpan(textSizePx), spanStart, spanStart + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            start = hit + iranEmoji.length
+        }
     }
 
     private fun setVisibilityIfChanged(view: View, visibility: Int) {
@@ -4040,10 +4134,9 @@ class MainActivity : Activity() {
                         line1View, "Connected \u00b7 country unknown",
                     )
                 } else {
-                    setRawTextIfChanged(
-                        line1View,
-                        "${Countries.flagOf(exitCountrySnapshot)} " +
-                            Countries.nameOf(exitCountrySnapshot),
+                    setCountryFlagText(
+                        line1View, exitCountrySnapshot,
+                        Countries.nameOf(exitCountrySnapshot),
                     )
                 }
                 line1View.setTextColor(palette.onSurface)
@@ -4109,14 +4202,17 @@ class MainActivity : Activity() {
                         setTextIfChanged(line1View, "WARP only")
                     selectedCodeSnapshot == Engine.SAVED_CODE ->
                         setTextIfChanged(line1View, "Saved exits")
-                    selected != null -> setRawTextIfChanged(
-                        line1View, "${selected.flag} ${selected.name}",
+                    selected != null -> setCountryFlagText(
+                        line1View, selected.code, selected.name,
                     )
                     selectedCodeSnapshot.isNullOrEmpty() ->
                         setTextIfChanged(line1View, "Automatic")
-                    subscriptionLabel() != null -> setRawTextIfChanged(
-                        line1View, subscriptionLabel()!!,
-                    )
+                    subscriptionLabel() != null -> {
+                        val label = iranFlagSpanned(line1View, subscriptionLabel()!!)
+                        if (line1View.text?.toString() != label.toString()) {
+                            line1View.text = label
+                        }
+                    }
                     // A saved code the list no longer offers is shown
                     // as itself, never dressed up as Automatic.
                     else -> setRawTextIfChanged(
@@ -4189,15 +4285,18 @@ class MainActivity : Activity() {
                 selectedCodeSnapshot,
             ) && flagWashView.isShowing(washCode) ->
                 setRawTextIfChanged(countryValueView, selected.name)
-            selected != null -> setRawTextIfChanged(
-                countryValueView, "${selected.flag} ${selected.name}",
+            selected != null -> setCountryFlagText(
+                countryValueView, selected.code, selected.name,
             )
             selectedCodeSnapshot.isNullOrEmpty() -> setTextIfChanged(
                 countryValueView, "Automatic \u00b7 checked first",
             )
-            subscriptionLabel() != null -> setRawTextIfChanged(
-                countryValueView, subscriptionLabel()!!,
-            )
+            subscriptionLabel() != null -> {
+                val label = iranFlagSpanned(countryValueView, subscriptionLabel()!!)
+                if (countryValueView.text?.toString() != label.toString()) {
+                    countryValueView.text = label
+                }
+            }
             else -> setRawTextIfChanged(
                 countryValueView, selectedCodeSnapshot!!,
             )
@@ -11159,7 +11258,12 @@ class MainActivity : Activity() {
         for ((country, count) in countries) {
             list.addView(
                 countryRow(
-                    session, country.code, "${country.flag}  ${country.name}",
+                    session, country.code,
+                    countryFlagLabel(
+                        DesignTokens.Type.Body *
+                            resources.displayMetrics.scaledDensity,
+                        country.code, country.name, "  ",
+                    ),
                     if (count > 0) "$count configs in list" else null,
                 ),
             )
@@ -11529,10 +11633,10 @@ class MainActivity : Activity() {
         body.addView(TextView(this).apply {
             text = L10n.t(
                 "Traffic leaves through WARP alone, with no chained exit config. " +
-                    "The exit country is whatever WARP assigns and cannot be chosen. " +
+                    "WARP replaces your IP with a Cloudflare IP that represents " +
+                    "your approximate location, so the exit country cannot be chosen. " +
                     "Your preferred protocol is tried first, and the others follow " +
-                    "if it cannot carry the traffic. Automatic, with a chained " +
-                    "exit, remains the default elsewhere.",
+                    "if it cannot carry the traffic.",
             )
             gravity = Gravity.START
             textSize = DesignTokens.Type.Detail
@@ -11565,7 +11669,8 @@ class MainActivity : Activity() {
                 states.addState(intArrayOf(android.R.attr.state_pressed), rounded(palette.surfaceContainerHigh, DesignTokens.Radius.Chip))
                 states.addState(intArrayOf(), rounded(Color.TRANSPARENT, DesignTokens.Radius.Chip))
                 background = states
-                contentDescription = L10n.t(label) +
+                contentDescription = ((label as? String)?.let { L10n.t(it) }
+                ?: label.toString()) +
                     if (preferred == protocol) L10n.t(", selected") else ""
                 setHapticClickListener {
                     Engine.setWarpProtocol(this@MainActivity, protocol)
@@ -11736,16 +11841,20 @@ class MainActivity : Activity() {
                     }
                 }
                 addPressScale(row)
-                val flag = Countries.flagOf(entry.country)
                 val countryName = if (entry.country.isNotEmpty()) Countries.nameOf(entry.country) else ""
                 row.addView(
                     selectedCheckSlot(SavedExits.exactPick(this) == entry.raw),
                 )
                 row.addView(
                     TextView(this).apply {
-                        text = listOf(flag, countryName, entry.exitIp)
-                            .filter { it.isNotEmpty() }.joinToString("  ")
                         textSize = DesignTokens.Type.Body
+                        text = countryFlagLabel(
+                            this, entry.country,
+                            listOf(countryName, entry.exitIp)
+                                .filter { it.isNotEmpty() }
+                                .joinToString("  "),
+                            "  ",
+                        )
                         setTextColor(palette.onSurface)
                     },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -12110,8 +12219,8 @@ class MainActivity : Activity() {
                     addPressScale(row)
                     val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     texts.addView(TextView(this).apply {
-                        text = entry.name
                         textSize = DesignTokens.Type.Body
+                        text = iranFlagSpanned(this, entry.name)
                         setTextColor(palette.onSurface)
                         fitText(DesignTokens.Type.Body, lines = 2)
                     })
@@ -12194,7 +12303,7 @@ class MainActivity : Activity() {
                 addPressScale(headerRow)
                 val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 texts.addView(TextView(this).apply {
-                    text = entry.name
+                    text = iranFlagSpanned(this, entry.name)
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniBold
                     setTextColor(palette.onSurface)
@@ -13038,7 +13147,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun countryRow(session: SheetSession, code: String?, label: String, sub: String?): View {
+    private fun countryRow(session: SheetSession, code: String?, label: CharSequence, sub: String?): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -13062,7 +13171,7 @@ class MainActivity : Activity() {
             // Flag first in the string, name after it: under
             // the RTL paragraph the flag stands at the right
             // and the name reads right-aligned beside it.
-            text = L10n.t(label)
+            text = (label as? String)?.let { L10n.t(it) } ?: label
             gravity = Gravity.START
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
@@ -13796,7 +13905,7 @@ class MainActivity : Activity() {
 
         // Exit node and test server card, Bettbox's top card.
         val exitCard = cleanCard()
-        fun infoRow(label: String, value: String, fullRoom: Boolean = false): TextView {
+        fun infoRow(label: String, value: CharSequence, fullRoom: Boolean = false): TextView {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -13822,7 +13931,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = pctW(0.03f) })
             val valueView = TextView(this).apply {
-                text = L10n.t(value)
+                text = (value as? String)?.let { L10n.t(it) } ?: value
                 textSize = DesignTokens.Type.Body
                 typeface = rajdhaniSemiBold
                 // Gravity.END is the value column edge in both
@@ -13851,24 +13960,42 @@ class MainActivity : Activity() {
         // its own, config name one unit so its flag stays
         // glued before the Latin name in Persian instead
         // of jumping beside the label (2026-12-25).
-        fun exitIdentity(): String = when {
+        fun exitIdentity(): CharSequence = when {
             Engine.exitCountry.isNotEmpty() && Engine.exitIp.isNotEmpty() ->
-                L10n.isolate(
-                    "${Countries.flagOf(Engine.exitCountry)} " +
-                        L10n.countryName(
-                            Engine.exitCountry,
-                            Countries.nameOf(Engine.exitCountry),
+                SpannableStringBuilder().apply {
+                    append(
+                        isolateFlagLabel(
+                            countryFlagLabel(
+                                DesignTokens.Type.Body *
+                                    resources.displayMetrics.scaledDensity,
+                                Engine.exitCountry,
+                                L10n.countryName(
+                                    Engine.exitCountry,
+                                    Countries.nameOf(Engine.exitCountry),
+                                ),
+                            ),
                         ),
-                ) + " · " + L10n.isolate(Engine.exitIp)
+                    )
+                    append(" · ").append(L10n.isolate(Engine.exitIp))
+                }
             Engine.exitIp.isNotEmpty() -> L10n.isolate(Engine.exitIp)
-            Engine.activeName.isNotEmpty() -> L10n.isolate(Engine.activeName)
+            Engine.activeName.isNotEmpty() ->
+                isolateFlagLabel(iranFlagSpanned(
+                    DesignTokens.Type.Body *
+                        resources.displayMetrics.scaledDensity,
+                    Engine.activeName,
+                ))
             else -> L10n.t("Current exit")
         }
-        fun configIdentity(): String =
+        fun configIdentity(): CharSequence =
             if (Engine.activeName.isEmpty()) {
                 L10n.t("Current exit")
             } else {
-                L10n.isolate(Engine.activeName)
+                isolateFlagLabel(iranFlagSpanned(
+                    DesignTokens.Type.Body *
+                        resources.displayMetrics.scaledDensity,
+                    Engine.activeName,
+                ))
             }
         fun speedExitMismatch(snapshot: SpeedTest.Snapshot): Boolean {
             val nameDiffers = snapshot.exitName.isNotEmpty() &&
@@ -14187,9 +14314,13 @@ class MainActivity : Activity() {
             // follows the serving identity, never a stale snapshot.
             exitView.text = exitIdentity()
             configView.text = configIdentity()
-            val serverParts = ArrayList<String>()
+            val serverParts = ArrayList<CharSequence>()
             if (state.serverCountry.length == 2) {
-                serverParts.add("${Countries.flagOf(state.serverCountry)} ${state.serverCountry}")
+                serverParts.add(
+                    countryFlagLabel(
+                        serverView, state.serverCountry, state.serverCountry,
+                    ),
+                )
             }
             if (state.serverCity.isNotEmpty()) serverParts.add(state.serverCity)
             if (state.serverColo.isNotEmpty()) serverParts.add(state.serverColo)
@@ -14198,8 +14329,12 @@ class MainActivity : Activity() {
             // Each dynamic part is its own bidi unit: the
             // separator dots cannot jump between a Persian
             // city or sponsor and the Latin provider name.
-            serverView.text = serverParts
-                .joinToString(" · ") { L10n.isolate(it) }
+            serverView.text = SpannableStringBuilder().apply {
+                serverParts.forEachIndexed { index, part ->
+                    if (index > 0) append(" · ")
+                    append(isolateFlagLabel(part))
+                }
+            }
             gauge.setState(state)
             // Tiles carry the live phase speed while it runs,
             // Bettbox's tile shape, then the final value. A
@@ -14678,14 +14813,26 @@ class MainActivity : Activity() {
                 })
                 return
             }
-            val exitChip = buildString {
+            val exitChip = SpannableStringBuilder().apply {
                 if (Engine.exitCountry.isNotEmpty()) {
-                    append(Countries.flagOf(Engine.exitCountry)).append(' ')
-                    append(Countries.nameOf(Engine.exitCountry))
+                    append(
+                        countryFlagLabel(
+                            DesignTokens.Type.Detail *
+                                resources.displayMetrics.scaledDensity,
+                            Engine.exitCountry,
+                            Countries.nameOf(Engine.exitCountry),
+                        ),
+                    )
                 }
                 if (Engine.activeName.isNotEmpty()) {
                     if (isNotEmpty()) append(" \u00b7 ")
-                    append(Engine.activeName)
+                    append(
+                        iranFlagSpanned(
+                            DesignTokens.Type.Detail *
+                                resources.displayMetrics.scaledDensity,
+                            Engine.activeName,
+                        ),
+                    )
                 }
             }
             val shownByUid = shown.groupBy { it.uid }
@@ -15136,7 +15283,15 @@ class MainActivity : Activity() {
                                 // config name: one RTL unit,
                                 // never an LTR isolate flipping
                                 // flag, country and name order.
-                                text = L10n.isolateRtl(exitChip)
+                                text = if (L10n.isFa) {
+                                    SpannableStringBuilder().apply {
+                                        append(BidiPolicy.RLI)
+                                        append(exitChip)
+                                        append(BidiPolicy.PDI)
+                                    }
+                                } else {
+                                    exitChip
+                                }
                                 textDirection = appTextDirection()
                                 textSize = DesignTokens.Type.Detail
                                 fitText(DesignTokens.Type.Detail)
@@ -16801,7 +16956,7 @@ class MainActivity : Activity() {
      * full width under a hairline. No cells, no card.
      */
     private fun infoCard(risk: Cleanness.Result): View {
-        fun cell(label: String, value: String): LinearLayout = LinearLayout(this).apply {
+        fun cell(label: String, value: CharSequence): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(eyebrow(if (L10n.language == L10n.ENGLISH) label.uppercase(Locale.US) else L10n.t(label)))
             addView(TextView(this@MainActivity).apply {
@@ -16817,12 +16972,20 @@ class MainActivity : Activity() {
         }
         val countryLabel = when {
             risk.countryName != null && risk.countryCode != null ->
-                L10n.isolate(
-                    "${Countries.flagOf(risk.countryCode)} " +
+                isolateFlagLabel(
+                    countryFlagLabel(
+                        DesignTokens.Type.Detail *
+                            resources.displayMetrics.scaledDensity,
+                        risk.countryCode,
                         L10n.countryName(risk.countryCode, risk.countryName),
+                    ),
                 )
             risk.countryName != null -> risk.countryName
-            risk.countryCode != null -> "${Countries.flagOf(risk.countryCode)} ${Countries.nameOf(risk.countryCode)}"
+            risk.countryCode != null -> countryFlagLabel(
+                DesignTokens.Type.Detail *
+                    resources.displayMetrics.scaledDensity,
+                risk.countryCode, Countries.nameOf(risk.countryCode),
+            )
             else -> null
         }
         val provinceCity = listOfNotNull(risk.region, risk.city)

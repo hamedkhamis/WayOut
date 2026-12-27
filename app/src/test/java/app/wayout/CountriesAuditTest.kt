@@ -44,6 +44,11 @@ class CountriesAuditTest {
             Countries.Country("de", "Germany").flag,
         )
         assertEquals("", Countries.Country("D1", "Nowhere").flag)
+        // Iran text roads never emit the Islamic Republic
+        // emoji; the UI stands the lion-and-sun vector there.
+        assertEquals("", Countries.flagOf("IR"))
+        assertEquals("", Countries.flagOf(" ir "))
+        assertEquals("", Countries.Country("IR", "Iran").flag)
     }
 
     @Test

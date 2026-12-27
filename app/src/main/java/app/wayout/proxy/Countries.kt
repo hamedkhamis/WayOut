@@ -440,6 +440,9 @@ object Countries {
      * The regional-indicator flag for ANY two-letter code, selectable
      * or not: the same math [Country.flag] uses, ungated, so a proven
      * Estonian exit renders its flag instead of an empty string.
+     * Iran is the one exception: its emoji is the Islamic Republic
+     * flag, so text roads return empty and the UI stands the bundled
+     * lion-and-sun vector in its place.
      */
     fun flagOf(code: String): String {
         // Lowercase and padded codes flag the same country;
@@ -447,6 +450,7 @@ object Countries {
         // at all. Anything not a two letter code flags empty
         // instead of arithmetic on whatever letters arrived.
         val normalized = normalizeCode(code) ?: return ""
+        if (normalized == "IR") return ""
         return buildString {
             for (letter in normalized) {
                 append(Character.toChars(0x1F1E6 + (letter - 'A')))

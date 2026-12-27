@@ -174,7 +174,7 @@ class BidiPolicyTest {
         // A remote announcement title and the speed test
         // server parts ride isolates at their seams.
         assertTrue(main.contains("BidiPolicy.isolateLatinRuns(title)"))
-        assertTrue(main.contains("joinToString(\" · \") { L10n.isolate(it) }"))
+        assertTrue(main.contains("append(isolateFlagLabel(part))"))
         assertTrue(main.contains("serverView.text = L10n.isolate(chipProvider.label)"))
     }
 

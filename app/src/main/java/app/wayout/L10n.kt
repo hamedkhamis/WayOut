@@ -862,8 +862,8 @@ object L10n {
         "WARP only" to "فقط WARP",
         "No exit config. Straight through WARP." to
             "بدون کانفیگ خروجی. مستقیم از WARP.",
-        "Traffic leaves through WARP alone, with no chained exit config. The exit country is whatever WARP assigns and cannot be chosen. Your preferred protocol is tried first, and the others follow if it cannot carry the traffic. Automatic, with a chained exit, remains the default elsewhere." to
-            "ترافیک فقط از WARP بیرون می‌رود و هیچ کانفیگ خروجی‌ای به آن زنجیر نمی‌شود. کشور خروجی همان است که WARP تعیین می‌کند و قابل انتخاب نیست. پروتکل ترجیحی شما اول امتحان می‌شود و اگر نتواند ترافیک را ببرد، بقیه به ترتیب دنبالش می‌آیند. حالت خودکار، با خروجی زنجیرشده، در جاهای دیگر پیش‌فرض می‌ماند.",
+        "Traffic leaves through WARP alone, with no chained exit config. WARP replaces your IP with a Cloudflare IP that represents your approximate location, so the exit country cannot be chosen. Your preferred protocol is tried first, and the others follow if it cannot carry the traffic." to
+            "ترافیک فقط از WARP بیرون می‌رود و هیچ کانفیگ خروجی‌ای به آن زنجیر نمی‌شود. WARP آی‌پی شما را با یک آی‌پی Cloudflare جایگزین می‌کند که موقعیت تقریبی شما را نشان می‌دهد، بنابراین کشور خروجی قابل انتخاب نیست. پروتکل ترجیحی شما اول امتحان می‌شود و اگر نتواند ترافیک را ببرد، بقیه به ترتیب دنبالش می‌آیند.",
         "Preferred protocol" to "پروتکل ترجیحی",
         "MASQUE h2" to "MASQUE h2",
         "MASQUE h3" to "MASQUE h3",
@@ -1466,8 +1466,8 @@ object L10n {
         "Persian" to "波斯语",
         "WARP only" to "仅 WARP",
         "No exit config. Straight through WARP." to "没有出口配置。直接走 WARP。",
-        "Traffic leaves through WARP alone, with no chained exit config. The exit country is whatever WARP assigns and cannot be chosen. Your preferred protocol is tried first, and the others follow if it cannot carry the traffic. Automatic, with a chained exit, remains the default elsewhere." to
-            "流量只经 WARP 出去，不再串联任何出口配置。出口国家由 WARP 分配，无法选择。你偏好的协议会先尝试；如果它带不动流量，其余协议会依次跟上。其他地方仍默认使用带串联出口的“自动”。",
+        "Traffic leaves through WARP alone, with no chained exit config. WARP replaces your IP with a Cloudflare IP that represents your approximate location, so the exit country cannot be chosen. Your preferred protocol is tried first, and the others follow if it cannot carry the traffic." to
+            "流量只经 WARP 出去，不再串联任何出口配置。WARP 会用一个代表你大致位置的 Cloudflare IP 替换你的 IP，因此无法选择出口国家。你偏好的协议会先尝试；如果它带不动流量，其余协议会依次跟上。",
         "Preferred protocol" to "偏好协议",
         "MASQUE h2" to "MASQUE h2",
         "MASQUE h3" to "MASQUE h3",
@@ -2006,8 +2006,8 @@ object L10n {
         "Persian" to "Персидский",
         "WARP only" to "Только WARP",
         "No exit config. Straight through WARP." to "Без выходного конфига. Напрямую через WARP.",
-        "Traffic leaves through WARP alone, with no chained exit config. The exit country is whatever WARP assigns and cannot be chosen. Your preferred protocol is tried first, and the others follow if it cannot carry the traffic. Automatic, with a chained exit, remains the default elsewhere." to
-            "Трафик идёт только через WARP, без цепочки выходного конфига. Страну выхода назначает WARP, выбрать её нельзя. Предпочтительный протокол пробуется первым, а если он не сможет нести трафик, за ним последуют остальные. В остальных местах по умолчанию остаётся автоматический режим с цепочкой выхода.",
+        "Traffic leaves through WARP alone, with no chained exit config. WARP replaces your IP with a Cloudflare IP that represents your approximate location, so the exit country cannot be chosen. Your preferred protocol is tried first, and the others follow if it cannot carry the traffic." to
+            "Трафик идёт только через WARP, без цепочки выходного конфига. WARP заменяет ваш IP на IP Cloudflare, соответствующий вашему примерному местоположению, поэтому страну выхода выбрать нельзя. Предпочтительный протокол пробуется первым, а если он не сможет нести трафик, за ним последуют остальные.",
         "Preferred protocol" to "Предпочтительный протокол",
         "MASQUE h2" to "MASQUE h2",
         "MASQUE h3" to "MASQUE h3",
