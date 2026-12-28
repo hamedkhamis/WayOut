@@ -2048,6 +2048,7 @@ class WayOutVpnService : VpnService() {
             LivingLog.log("TUN", "tun established for a stale session, closed")
             return TunResult.Stale
         }
+        Engine.tunSplitMode = splitTunneling.first
         LivingLog.log(
             "TUN",
             "split tunneling state",
@@ -2255,6 +2256,19 @@ class WayOutVpnService : VpnService() {
         }
 
     private fun configurePerAppProxy(builder: Builder): Pair<String, Int?>? {
+        // Gaming whole phone: every app enters the TUN
+        // except our own package, whose Aether subprocess
+        // shares the UID and cannot protect its sockets.
+        // The saved split policy is overridden for this
+        // TUN only and never overwritten; the next TUN
+        // after gaming ends reads it exactly as saved.
+        if (Engine.gamingWholePhone(this)) {
+            return if (excludeOwnPackage(builder)) {
+                "gaming-whole-phone" to null
+            } else {
+                null
+            }
+        }
         val selected = Engine.perAppSet(this)
         if (!Engine.perAppEnabled(this)) {
             return if (excludeOwnPackage(builder)) "off" to null else null
@@ -3539,6 +3553,7 @@ class WayOutVpnService : VpnService() {
                 serviceGen.incrementAndGet()
                 claimedDescriptor = descriptor
                 descriptor = null
+                Engine.tunSplitMode = null
                 claimedStartId = maxOf(sessionStartId, stopStartId)
                 sessionStartId = 0
                 claimedStats = statsThread
@@ -3831,6 +3846,7 @@ class WayOutVpnService : VpnService() {
             claimedGen = serviceGen.incrementAndGet()
             claimedDescriptor = descriptor
             descriptor = null
+            Engine.tunSplitMode = null
             sessionStartId = 0
             claimedStats = statsThread
             statsThread = null

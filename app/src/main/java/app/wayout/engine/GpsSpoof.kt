@@ -191,9 +191,19 @@ object GpsSpoof {
      * that seam needs the service to pass its effective
      * mode, and no guess is made for it.
      */
-    private fun proxyOrSplit(context: Context): Boolean =
-        !(Engine.isVpnMode(context) || Engine.alwaysOnActive ||
-            Engine.lockdownActive) || Engine.perAppEnabled(context)
+    private fun proxyOrSplit(context: Context): Boolean {
+        // Gaming whole phone stands down the split leg:
+        // the standing TUN mode decides when it stands,
+        // the gaming override decides the next raise.
+        val split = when (Engine.tunSplitMode) {
+            "bypass", "general" -> true
+            "off", "gaming-whole-phone" -> false
+            else -> Engine.perAppEnabled(context) &&
+                !Engine.gamingWholePhone(context)
+        }
+        return !(Engine.isVpnMode(context) || Engine.alwaysOnActive ||
+            Engine.lockdownActive) || split
+    }
 
     fun reconcile(
         context: Context,

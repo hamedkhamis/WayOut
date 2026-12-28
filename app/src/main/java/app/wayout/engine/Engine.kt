@@ -12,6 +12,11 @@ import app.wayout.proxy.ProxyCandidate
 import app.wayout.proxy.ProxyLink
 import dev.zeptun.Zeptun
 import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
@@ -316,6 +321,51 @@ object Engine {
      */
     @Volatile
     private var warpServingActive = false
+
+    /**
+     * Gaming mode standing state for the country sheet:
+     * the last measured WARP UDP quality, whether an
+     * Optimize tournament stands, and its plain status
+     * sentence. Quality is measured WARP UDP quality only.
+     */
+    data class GamingQualitySnapshot(
+        val carrierLabel: String,
+        val quality: GamingPolicy.Quality,
+        val measuredAtMs: Long,
+    )
+
+    @Volatile
+    var gamingQuality: GamingQualitySnapshot? = null
+        private set
+
+    @Volatile
+    var gamingOptimizing: Boolean = false
+        private set
+
+    @Volatile
+    var gamingOptimizeStatus: String = ""
+        private set
+
+    private val gamingMeasureClaim = AtomicInteger(0)
+    private val gamingOptimizeClaim = AtomicInteger(0)
+    private val gamingOptimizeCancel =
+        java.util.concurrent.atomic.AtomicBoolean(false)
+    private val gamingOptimizePending =
+        java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile
+    private var gamingOptimizeThread: Thread? = null
+    @Volatile
+    private var gamingMeasuredGen: Int = 0
+    private val gamingScoreLock = Any()
+
+    /**
+     * Effective per-app mode of the standing TUN, published
+     * by the service at raise: "off", "bypass", "general"
+     * or "gaming-whole-phone". GPS reads the standing TUN,
+     * never a staged preference beside it.
+     */
+    @Volatile
+    var tunSplitMode: String? = null
 
     /** Parsed list: the Automatic pool, source of the Country pool. */
     @Volatile
@@ -2370,6 +2420,9 @@ object Engine {
         forgetRememberedGateway: Boolean = false,
         scanRoad: Boolean = false,
         verifiedScan: Boolean = false,
+        carrierOverride: AetherSupervisor.Carrier? = null,
+        candidateOnly: Boolean = false,
+        totalBudgetMs: Long? = null,
     ): Boolean {
         if (!sessionAlive(gen)) return false
         entryOwnerGen = gen
@@ -2405,11 +2458,24 @@ object Engine {
                 // the chained road always starts automatic, so
                 // a stored protocol can never slow or narrow a
                 // normal connect.
-                preferredCarrier = if (isWarpOnly()) {
-                    preferredCarrier(context)
+                preferredCarrier = when {
+                    carrierOverride != null -> carrierOverride
+                    // Gaming fast connect: preferred protocol,
+                    // else one explored alternate, else the
+                    // learned winner on this network. Normal
+                    // chained and WARP starts keep their exact
+                    // standing roads and speed.
+                    isWarpOnly() && gamingMode(context) ->
+                        gamingLeadCarrier(context)
+                    isWarpOnly() -> preferredCarrier(context)
+                    else -> null
+                },
+                candidateOnlyCarrier = if (candidateOnly) {
+                    carrierOverride
                 } else {
                     null
                 },
+                totalBudgetMs = totalBudgetMs,
             )
         }
             .getOrElse { e ->
@@ -2932,7 +2998,9 @@ object Engine {
                         ) {
                             return@thread
                         }
-                        if (!tunUp || exitIp.isEmpty() || networkDown) {
+                        if (!tunUp || exitIp.isEmpty() || networkDown ||
+                            gamingBackgroundPaused()
+                        ) {
                             try {
                                 Thread.sleep(2_000)
                             } catch (e: InterruptedException) {
@@ -3019,6 +3087,16 @@ object Engine {
                             }
                         }
                         GeoRoadPolicy.Action.FETCH -> {
+                            while (sessionAlive(gen) &&
+                                gamingBackgroundPaused()
+                            ) {
+                                try {
+                                    Thread.sleep(2_000)
+                                } catch (e: InterruptedException) {
+                                    return@thread
+                                }
+                            }
+                            if (!sessionAlive(gen)) return@thread
                             if (provenRoad) {
                                 // Behind the first live traffic,
                                 // and spaced between rounds: a
@@ -3109,6 +3187,7 @@ object Engine {
         countSuccessfulConnection(gen)
         setPhase(Phase.CONNECTED, "Connected")
         scoreCleanness(gen, exitIp)
+        scheduleGamingMeasure()
         logSpareReadiness("connected on exit proof")
     }
 
@@ -3179,6 +3258,16 @@ object Engine {
         // so the store parses once, off the UI thread,
         // whichever of the two reaches it first.
         selectedCountryCode = stored
+        // Gaming stands only under WARP-only selection. A
+        // stored gaming flag beside any other pool is an
+        // upgrade or torn-pref shape and clears here, at
+        // reload, never silently reviving beside Automatic.
+        if (stored != WARP_CODE &&
+            prefs.safeBoolean(KEY_GAMING_MODE, false)
+        ) {
+            prefs.edit().putBoolean(KEY_GAMING_MODE, false).apply()
+            LivingLog.log("APP", "gaming mode cleared, selection is not warp only")
+        }
         val subId = subIdOf(stored)
         val oneId = oneIdOf(stored)
         if (subId == null && oneId == null) return
@@ -3200,7 +3289,8 @@ object Engine {
                 mapOf("pool" to (stored ?: "automatic")),
             )
             selectedCountryCode = null
-            prefs.edit().putString(KEY_COUNTRY, null).apply()
+            prefs.edit().putString(KEY_COUNTRY, null)
+                .putBoolean(KEY_GAMING_MODE, false).apply()
             fireStateListener()
             runCatching { selectionValidationListener?.invoke() }
         }
@@ -3253,7 +3343,8 @@ object Engine {
         selectionGen.incrementAndGet()
         selectedCountryCode = null
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_COUNTRY, null).apply()
+            .edit().putString(KEY_COUNTRY, null)
+            .putBoolean(KEY_GAMING_MODE, false).apply()
     }
 
     /**
@@ -3302,6 +3393,821 @@ object Engine {
             WarpProtocol.MASQUE_H3 -> AetherSupervisor.Carrier.H3_STUN
             WarpProtocol.WIREGUARD -> AetherSupervisor.Carrier.WG
         }
+
+
+    // ------------------------------------------------------------- gaming mode
+    // WARP-only gaming (user orders 2026-12-28): no game
+    // identification, catalog, launcher offer or app
+    // picker. Whole phone scope, background silence, fast
+    // connect on the preferred or learned road, sequential
+    // STUN quality, explicit Optimize tournament, and the
+    // standing watcher/ghost escape as survival authority.
+
+    /** True only while gaming stands under WARP-only selection. */
+    fun gamingMode(context: Context): Boolean =
+        isWarpOnly() && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .safeBoolean(KEY_GAMING_MODE, false)
+
+    /** Whole-phone TUN scope for the next TUN raise. */
+    fun gamingWholePhone(context: Context): Boolean =
+        GamingPolicy.wholePhone(gamingMode(context), isWarpOnly())
+
+    /**
+     * Background silence while a gaming WARP session
+     * connects or stands connected. Every background road
+     * consults this one answer; the gentle heartbeat and
+     * watcher never do.
+     */
+    fun gamingBackgroundPaused(): Boolean {
+        val context = appContext ?: return false
+        return GamingPolicy.backgroundPaused(
+            gamingMode(context), isWarpOnly(), phase.name,
+        )
+    }
+
+    /**
+     * Gaming switch meaning, one everywhere: on selects
+     * WARP-only with gaming standing; off keeps WARP-only
+     * selected and ends gaming. A standing TUN keeps its
+     * per-app shape until the next connection, the founded
+     * settings road, and the narration says so plainly
+     * when the saved split policy differs from whole
+     * phone. Background work resumes at once on off.
+     */
+    fun setGamingMode(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (enabled) {
+            prefs.edit().putBoolean(KEY_GAMING_MODE, true).apply()
+            LivingLog.log("APP", "gaming mode on")
+            if (!isWarpOnly()) {
+                selectPool(context, WARP_CODE)
+            }
+            if (tunUp && perAppEnabled(context) &&
+                tunSplitMode != "gaming-whole-phone"
+            ) {
+                narrate(
+                    "Gaming mode on, whole phone applies on next connection",
+                    StepKind.POOL,
+                )
+            } else {
+                narrate("Gaming mode on", StepKind.POOL)
+            }
+            scheduleGamingMeasure()
+        } else {
+            cancelGamingOptimize()
+            gamingQuality = null
+            gamingOptimizeStatus = ""
+            prefs.edit().putBoolean(KEY_GAMING_MODE, false).apply()
+            LivingLog.log("APP", "gaming mode off")
+            if (tunUp && perAppEnabled(context) &&
+                tunSplitMode == "gaming-whole-phone"
+            ) {
+                narrate(
+                    "Gaming mode off, split tunneling returns on next connection",
+                    StepKind.POOL,
+                )
+            } else {
+                narrate("Gaming mode off", StepKind.POOL)
+            }
+            resumeBackgroundAfterGaming()
+        }
+        fireStateListener()
+    }
+
+    /**
+     * Selecting anything but WARP-only ends gaming. Called
+     * by every selection road before its own switch work,
+     * so no pool can stand beside a stale gaming flag.
+     */
+    private fun clearGamingForNonWarpSelection(
+        context: Context,
+        reason: String,
+    ) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.safeBoolean(KEY_GAMING_MODE, false)) return
+        cancelGamingOptimize()
+        gamingQuality = null
+        gamingOptimizeStatus = ""
+        prefs.edit().putBoolean(KEY_GAMING_MODE, false).apply()
+        LivingLog.log(
+            "APP", "gaming mode off by selection",
+            mapOf("reason" to reason),
+        )
+        noteStep("Gaming mode off", StepKind.POOL)
+    }
+
+    /** Deferred display work resumes when gaming ends. */
+    private fun resumeBackgroundAfterGaming() {
+        if (phase == Phase.CONNECTED && exitIp.isNotEmpty()) {
+            scoreCleanness(sessionGen.get(), exitIp)
+            appContext?.let { startListRefresh(it, sessionGen.get()) }
+        }
+        if (AetherSupervisor.isRunning() ||
+            CoreManager.isServingRunning()
+        ) {
+            appContext?.let {
+                Subscriptions.refreshDueAsync(it, SUB_REFRESH_MAX_AGE_MS)
+            }
+        }
+        // List, geo and subscription workers wait inside
+        // their own loops while paused and resume there;
+        // update and announcement checks re-ask on the
+        // activity refresh beat. Nothing restarts here
+        // beside live traffic.
+    }
+
+    private fun carrierOf(type: String): AetherSupervisor.Carrier? =
+        AetherSupervisor.Carrier.values().firstOrNull { it.type == type }
+
+    private fun carrierLabel(type: String): String = when (type) {
+        "wg" -> "WireGuard"
+        "h3-stun" -> "MASQUE h3"
+        "h2" -> "MASQUE h2"
+        else -> type
+    }
+
+    private fun gamingScores(context: Context): List<GamingPolicy.Score> =
+        synchronized(gamingScoreLock) {
+            val file = File(context.filesDir, "gaming-scores.txt")
+            if (!file.isFile || file.length() > 256 * 1024) {
+                emptyList()
+            } else {
+                runCatching {
+                    GamingPolicy.decodeScores(file.readText())
+                }.getOrDefault(emptyList())
+            }
+        }
+
+    private fun recordGamingScore(
+        context: Context,
+        score: GamingPolicy.Score,
+    ) {
+        synchronized(gamingScoreLock) {
+            val file = File(context.filesDir, "gaming-scores.txt")
+            val current = if (file.isFile && file.length() <= 256 * 1024) {
+                runCatching {
+                    GamingPolicy.decodeScores(file.readText())
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val next = GamingPolicy.recordScore(current, score)
+            val tmp = File(
+                context.filesDir,
+                "gaming-scores.txt." +
+                    UUID.randomUUID().toString().take(8) + ".tmp",
+            )
+            try {
+                tmp.writeText(GamingPolicy.encodeScores(next))
+                runCatching {
+                    java.io.RandomAccessFile(tmp, "rw").use { it.fd.sync() }
+                }
+                if (!tmp.renameTo(file)) {
+                    LivingLog.log("APP", "gaming score store rename failed")
+                }
+            } catch (e: Exception) {
+                LivingLog.log(
+                    "APP", "gaming score store failed",
+                    mapOf("error" to e.javaClass.simpleName),
+                )
+            } finally {
+                tmp.delete()
+            }
+        }
+    }
+
+    /** Standing road identity, gateway hashed, or null. */
+    private fun gamingRoadIdentity(): GamingPolicy.Road? {
+        val combo = AetherSupervisor.currentCombination() ?: return null
+        return GamingPolicy.Road(
+            carrier = combo.carrier,
+            family = combo.family,
+            gatewayHash = combo.peer?.let { hashedNetworkName(it) } ?: "",
+            sni = combo.sni,
+            fingerprint = combo.fingerprint,
+        )
+    }
+
+    /**
+     * Fast-connect carrier for a gaming WARP start: the
+     * user's preferred protocol first, else one alternate
+     * to explore after a poor measured road, else the
+     * learned winner on this network, else automatic.
+     * Chained and normal WARP starts never read this.
+     */
+    private fun gamingLeadCarrier(
+        context: Context,
+    ): AetherSupervisor.Carrier? {
+        preferredCarrier(context)?.let { return it }
+        val scores = gamingScores(context)
+        val network = AetherSupervisor.networkKey
+        val now = System.currentTimeMillis()
+        val explore = GamingPolicy.exploreCarrier(scores, network, now)
+        if (explore != null) {
+            LivingLog.log(
+                "APP", "gaming exploring alternate road",
+                mapOf("carrier" to explore),
+            )
+            return carrierOf(explore)
+        }
+        return GamingPolicy.learnedWinnerCarrier(scores, network, now)
+            ?.let { carrierOf(it) }
+    }
+
+    /**
+     * One STUN quality measure through the serving SOCKS
+     * UDP association, Xray, Aether and WARP. Sequential,
+     * single-flight, one probe permit, bound to session,
+     * epoch, network and standing road; ground moved
+     * drops the result whole. Silence records an unknown
+     * quality and condemns nobody.
+     */
+    private fun measureGamingQuality(
+        gen: Int,
+    ): GamingPolicy.Quality? {
+        val context = appContext ?: return null
+        if (!gamingMode(context) || !warpServingActive) return null
+        if (!gamingMeasureClaim.compareAndSet(0, 1)) return null
+        val epoch = ownershipEpoch.get()
+        val network = AetherSupervisor.networkKey
+        val road = gamingRoadIdentity() ?: run {
+            gamingMeasureClaim.set(0)
+            return null
+        }
+        fun bound(): Boolean =
+            sessionAlive(gen) && epoch == ownershipEpoch.get() &&
+                network == AetherSupervisor.networkKey &&
+                gamingRoadIdentity() == road &&
+                gamingMode(context) && warpServingActive &&
+                !networkDown && !gamingOptimizeCancel.get()
+        var control: Socket? = null
+        var udp: DatagramSocket? = null
+        try {
+            if (!tryProbePermits(1, "gaming stun")) {
+                LivingLog.log("NET", "gaming stun yielded, probe gate busy")
+                return null
+            }
+            try {
+                val relay = socksUdpAssociate().also { control = it.first }
+                    .second
+                val socket = DatagramSocket(
+                    InetSocketAddress("127.0.0.1", 0),
+                )
+                udp = socket
+                socket.connect(relay)
+                val header = GamingPolicy.socksUdpDomainHeader(
+                    "stun.cloudflare.com", 3478,
+                )
+                val random = SecureRandom()
+                val samples = ArrayList<Long?>()
+                for (index in 0 until GamingPolicy.REQUESTS) {
+                    if (!bound()) return null
+                    if (index > 0) {
+                        val spacing = if (
+                            index % GamingPolicy.REQUESTS_PER_ROUND == 0
+                        ) {
+                            100L
+                        } else {
+                            GamingPolicy.REQUEST_SPACING_MS
+                        }
+                        try {
+                            Thread.sleep(spacing)
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return null
+                        }
+                    }
+                    val transactionId = ByteArray(12)
+                    random.nextBytes(transactionId)
+                    val payload = GamingPolicy.stunRequest(transactionId)
+                    val packet = header + payload
+                    val sentAt = SystemClock.elapsedRealtime()
+                    socket.send(
+                        DatagramPacket(packet, packet.size, relay),
+                    )
+                    var replyMs: Long? = null
+                    val deadline = sentAt + GamingPolicy.REQUEST_DEADLINE_MS
+                    while (true) {
+                        val remaining = deadline -
+                            SystemClock.elapsedRealtime()
+                        if (remaining <= 0) break
+                        socket.soTimeout = remaining.toInt().coerceAtLeast(1)
+                        val buffer = ByteArray(2048)
+                        val incoming = DatagramPacket(buffer, buffer.size)
+                        try {
+                            socket.receive(incoming)
+                        } catch (e: java.net.SocketTimeoutException) {
+                            break
+                        }
+                        val offset = GamingPolicy.socksUdpPayloadOffset(
+                            incoming.data, incoming.length,
+                        )
+                        if (offset < 0) continue
+                        val body = incoming.data.copyOfRange(
+                            offset, incoming.length,
+                        )
+                        if (!GamingPolicy.stunReplyValid(
+                                body, body.size, transactionId,
+                            )
+                        ) {
+                            continue
+                        }
+                        replyMs = SystemClock.elapsedRealtime() - sentAt
+                        break
+                    }
+                    samples.add(replyMs)
+                }
+                if (!bound()) return null
+                val quality = GamingPolicy.summarize(samples)
+                val now = System.currentTimeMillis()
+                gamingQuality = GamingQualitySnapshot(
+                    carrierLabel(road.carrier), quality, now,
+                )
+                if (network != null) {
+                    recordGamingScore(
+                        context,
+                        GamingPolicy.Score(network, road, quality, now),
+                    )
+                }
+                LivingLog.log(
+                    "NET", "WARP UDP quality measured",
+                    mapOf(
+                        "carrier" to road.carrier,
+                        "family" to road.family,
+                        "replies" to quality.replies.toString(),
+                        "sent" to quality.sent.toString(),
+                        "medianMs" to quality.medianMs.toString(),
+                        "jitterMs" to quality.jitterMs.toString(),
+                        "p95Ms" to quality.p95Ms.toString(),
+                        "lossPercent" to quality.lossPercent.toString(),
+                        "word" to quality.word.name.lowercase(),
+                    ),
+                )
+                fireStateListener()
+                return quality
+            } finally {
+                releaseProbePermits(1, "gaming stun")
+            }
+        } catch (e: Throwable) {
+            LivingLog.log(
+                "NET", "gaming stun measure failed, counted unknown",
+                mapOf(
+                    "error" to LivingLog.redact(
+                        (e.message ?: e.javaClass.simpleName).take(512),
+                    ),
+                ),
+            )
+            return null
+        } finally {
+            runCatching { udp?.close() }
+            runCatching { control?.close() }
+            gamingMeasureClaim.set(0)
+        }
+    }
+
+    /**
+     * SOCKS5 UDP ASSOCIATE on the serving inbound, the
+     * Connections tap's founded shape read from the client
+     * side: greeting, command 3, relay address from the
+     * reply. The control socket stands for the whole
+     * association; closing it ends the relay.
+     */
+    private fun socksUdpAssociate(): Pair<Socket, InetSocketAddress> {
+        val control = Socket()
+        try {
+            control.tcpNoDelay = true
+            control.soTimeout = 3_000
+            control.connect(
+                InetSocketAddress("127.0.0.1", CoreManager.SOCKS_PORT),
+                3_000,
+            )
+            val out = control.getOutputStream()
+            val input = control.getInputStream()
+            out.write(byteArrayOf(5, 1, 0))
+            out.flush()
+            val greeting = ByteArray(2)
+            readFullyOrThrow(input, greeting)
+            check(greeting[0] == 5.toByte() && greeting[1] == 0.toByte()) {
+                "socks greeting refused"
+            }
+            out.write(byteArrayOf(5, 3, 0, 1, 0, 0, 0, 0, 0, 0))
+            out.flush()
+            val head = ByteArray(4)
+            readFullyOrThrow(input, head)
+            check(head[0] == 5.toByte() && head[1] == 0.toByte()) {
+                "socks udp associate refused"
+            }
+            val host: String
+            when (head[3].toInt() and 0xff) {
+                1 -> {
+                    val addr = ByteArray(4)
+                    readFullyOrThrow(input, addr)
+                    host = addr.joinToString(".") {
+                        (it.toInt() and 0xff).toString()
+                    }
+                }
+                3 -> {
+                    val len = ByteArray(1)
+                    readFullyOrThrow(input, len)
+                    val name = ByteArray(len[0].toInt() and 0xff)
+                    readFullyOrThrow(input, name)
+                    host = name.toString(Charsets.UTF_8)
+                }
+                4 -> {
+                    val addr = ByteArray(16)
+                    readFullyOrThrow(input, addr)
+                    host = java.net.InetAddress.getByAddress(addr)
+                        .hostAddress ?: "::1"
+                }
+                else -> error("socks udp reply address unknown")
+            }
+            val portBytes = ByteArray(2)
+            readFullyOrThrow(input, portBytes)
+            val port = ((portBytes[0].toInt() and 0xff) shl 8) or
+                (portBytes[1].toInt() and 0xff)
+            check(port in 1..65535) { "socks udp relay port unknown" }
+            val relayHost = if (host == "0.0.0.0" || host == "::") {
+                "127.0.0.1"
+            } else {
+                host
+            }
+            control.soTimeout = 0
+            return control to InetSocketAddress(relayHost, port)
+        } catch (e: Throwable) {
+            runCatching { control.close() }
+            throw e
+        }
+    }
+
+    private fun readFullyOrThrow(
+        input: java.io.InputStream,
+        buffer: ByteArray,
+    ) {
+        var read = 0
+        while (read < buffer.size) {
+            val count = input.read(buffer, read, buffer.size - read)
+            check(count > 0) { "socks reply ended early" }
+            read += count
+        }
+    }
+
+    /**
+     * Measure once per gaming session after proof, never
+     * on a timer and never beside a match on repeat. A
+     * pending Optimize takes the road instead.
+     */
+    private fun scheduleGamingMeasure() {
+        val context = appContext ?: return
+        if (!gamingMode(context) || !warpServingActive || !tunUp) return
+        if (phase != Phase.CONNECTED) return
+        val gen = sessionGen.get()
+        if (gamingOptimizePending.get()) {
+            gamingOptimizePending.set(false)
+            optimizeWarpRoad(context)
+            return
+        }
+        if (gamingMeasuredGen == gen) return
+        gamingMeasuredGen = gen
+        thread(name = "wayout-gaming-measure", isDaemon = true) {
+            try {
+                Thread.sleep(1_000)
+            } catch (e: InterruptedException) {
+                return@thread
+            }
+            if (sessionAlive(gen) && phase == Phase.CONNECTED) {
+                measureGamingQuality(gen)
+            }
+        }
+    }
+
+    /** Cancel a standing or pending Optimize. */
+    fun cancelGamingOptimize() {
+        gamingOptimizePending.set(false)
+        if (gamingOptimizing) {
+            gamingOptimizeCancel.set(true)
+            gamingOptimizeThread?.interrupt()
+            gamingOptimizeStatus = "Optimize cancelled"
+            fireStateListener()
+        }
+    }
+
+    /**
+     * Explicit Optimize WARP road. Disconnected, chained
+     * or connecting: gaming and WARP-only select at once
+     * and the tournament stands pending for the moment
+     * WARP proves with TUN up, stated plainly. Connected
+     * WARP: the bounded sequential tournament runs now
+     * under the switching claim. It never falls into
+     * chained exit selection.
+     */
+    fun optimizeWarpRoad(context: Context): Boolean {
+        appContext = context.applicationContext
+        if (gamingOptimizing) {
+            cancelGamingOptimize()
+            return true
+        }
+        if (!gamingMode(context)) {
+            setGamingMode(context, true)
+        }
+        if (!warpServingActive || !tunUp || !servingPhase() ||
+            networkDown || switching.get() || recoveringEntry.get() ||
+            reloading.get()
+        ) {
+            gamingOptimizePending.set(true)
+            gamingOptimizeStatus =
+                "Optimize will run after WARP connects"
+            narrate(gamingOptimizeStatus, StepKind.POOL)
+            fireStateListener()
+            return true
+        }
+        val gen = sessionGen.get()
+        if (!gamingOptimizeClaim.compareAndSet(0, 1)) return false
+        if (!switching.compareAndSet(false, true)) {
+            gamingOptimizeClaim.set(0)
+            gamingOptimizePending.set(true)
+            gamingOptimizeStatus =
+                "Optimize will run after WARP connects"
+            fireStateListener()
+            return true
+        }
+        gamingOptimizeCancel.set(false)
+        gamingOptimizing = true
+        gamingOptimizeStatus = "Optimizing WARP road..."
+        narrate(gamingOptimizeStatus, StepKind.POOL)
+        val worker = thread(name = "wayout-gaming-optimize", isDaemon = true) {
+            try {
+                runGamingOptimize(gen, context.applicationContext)
+            } catch (e: Throwable) {
+                LivingLog.log(
+                    "NET", "gaming optimize threw",
+                    mapOf(
+                        "error" to LivingLog.redact(
+                            (e.message ?: e.javaClass.simpleName).take(512),
+                        ),
+                    ),
+                )
+                if (sessionAlive(gen)) {
+                    gamingOptimizeStatus =
+                        "Optimize failed, staying on WARP"
+                    narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+                }
+            } finally {
+                gamingOptimizing = false
+                gamingOptimizeThread = null
+                gamingOptimizeClaim.set(0)
+                if (gen == sessionGen.get()) switching.set(false)
+                if (sessionAlive(gen) && servingPhase() && !networkDown) {
+                    startWatcher(gen, "gaming optimize finished")
+                }
+                drainPendingSwitch(gen)
+                fireStateListener()
+            }
+        }
+        gamingOptimizeThread = worker
+        return true
+    }
+
+    /**
+     * The tournament itself, caller holds the switching
+     * claim: standing road measured first, then each
+     * other carrier candidate-only with remembered
+     * gateways first inside the founded entry plan, forced
+     * family only where a route stands, scan only inside
+     * that plan when remembered roads die or ghost. The
+     * winner re-proves by trace and STUN; failure restores
+     * the previous road where possible.
+     */
+    private fun runGamingOptimize(gen: Int, context: Context) {
+        val networkAtStart = AetherSupervisor.networkKey
+        val previousCarrier = AetherSupervisor.runningCarrier?.type
+        val scores = gamingScores(context)
+        val order = GamingPolicy.optimizeOrder(
+            standingCarrier = previousCarrier,
+            preferredCarrier = preferredCarrier(context)?.type,
+            learnedCarrier = GamingPolicy.learnedWinnerCarrier(
+                scores, networkAtStart, System.currentTimeMillis(),
+            ),
+        )
+        LivingLog.log(
+            "NET", "gaming optimize tournament",
+            mapOf(
+                "order" to order.joinToString(","),
+                "previous" to (previousCarrier ?: "none"),
+            ),
+        )
+        val results = LinkedHashMap<String, GamingPolicy.Quality>()
+        var aborted = false
+        for (carrierType in order) {
+            if (gamingOptimizeCancel.get() || !sessionAlive(gen) ||
+                !gamingMode(context) || networkDown ||
+                AetherSupervisor.networkKey != networkAtStart
+            ) {
+                aborted = true
+                break
+            }
+            gamingOptimizeStatus =
+                "Optimizing WARP road: ${carrierLabel(carrierType)}"
+            fireStateListener()
+            val standing = AetherSupervisor.runningCarrier?.type ==
+                carrierType && warpServingActive && exitIp.isNotEmpty()
+            if (!standing) {
+                val carrier = carrierOf(carrierType) ?: continue
+                val served = withRebuildLock("rebuild") {
+                    if (!sessionAlive(gen) || networkDown) {
+                        return@withRebuildLock false
+                    }
+                    noteNetworkKey(context)
+                    if (AetherSupervisor.networkKey != networkAtStart) {
+                        return@withRebuildLock false
+                    }
+                    if (!startEntryOwned(
+                            gen, context, "gaming optimize entry",
+                            carrierOverride = carrier,
+                            candidateOnly = true,
+                            totalBudgetMs = GAMING_OPTIMIZE_START_BUDGET_MS,
+                        )
+                    ) {
+                        return@withRebuildLock false
+                    }
+                    if (!sessionAlive(gen)) return@withRebuildLock false
+                    serveWarpLocked(
+                        gen, "Optimizing WARP road", StepTone.NEUTRAL,
+                        requireProof = true,
+                    ) && exitIp.isNotEmpty()
+                }
+                if (!served) {
+                    LivingLog.log(
+                        "NET", "gaming optimize candidate did not prove",
+                        mapOf("carrier" to carrierType),
+                    )
+                    continue
+                }
+            }
+            val quality = measureGamingQuality(gen)
+            if (quality != null) {
+                results[carrierType] = quality
+            } else if (gamingOptimizeCancel.get() ||
+                AetherSupervisor.networkKey != networkAtStart
+            ) {
+                aborted = true
+                break
+            }
+        }
+        val winner = results.entries
+            .filter { it.value.replies > 0 }
+            .minWithOrNull { a, b ->
+                GamingPolicy.QUALITY_ORDER.compare(a.value, b.value)
+            }
+        if (aborted || winner == null) {
+            val restored = restoreGamingRoad(
+                gen, context, previousCarrier, networkAtStart,
+            )
+            gamingOptimizeStatus = when {
+                gamingOptimizeCancel.get() && restored ->
+                    "Optimize cancelled, staying on WARP"
+                restored ->
+                    "Optimize found no better road, staying on WARP"
+                else -> "Optimize failed, staying on WARP"
+            }
+            if (sessionAlive(gen)) {
+                narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+            }
+            return
+        }
+        // Final winner re-proof: restart it when another
+        // road stands, then trace plus STUN once more.
+        if (AetherSupervisor.runningCarrier?.type != winner.key ||
+            exitIp.isEmpty()
+        ) {
+            val carrier = carrierOf(winner.key)
+            val served = carrier != null && withRebuildLock("rebuild") {
+                if (!sessionAlive(gen) || networkDown) {
+                    return@withRebuildLock false
+                }
+                noteNetworkKey(context)
+                startEntryOwned(
+                    gen, context, "gaming optimize winner entry",
+                    carrierOverride = carrier,
+                    candidateOnly = true,
+                    totalBudgetMs = GAMING_OPTIMIZE_START_BUDGET_MS,
+                ) && sessionAlive(gen) && serveWarpLocked(
+                    gen, "WARP connected", StepTone.GOOD,
+                    requireProof = true,
+                ) && exitIp.isNotEmpty()
+            }
+            if (!served) {
+                restoreGamingRoad(
+                    gen, context, previousCarrier, networkAtStart,
+                )
+                gamingOptimizeStatus =
+                    "Optimize failed, staying on WARP"
+                narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+                return
+            }
+        }
+        val finalQuality = measureGamingQuality(gen)
+        val trace = if (finalQuality != null && finalQuality.replies > 0) {
+            runCatching {
+                CoreManager.fetchTrace(CoreManager.SOCKS_PORT, 12_000)
+            }.getOrNull()
+        } else {
+            null
+        }
+        if (finalQuality == null || finalQuality.replies == 0 ||
+            trace == null
+        ) {
+            if (winner.key != previousCarrier) {
+                restoreGamingRoad(
+                    gen, context, previousCarrier, networkAtStart,
+                )
+            }
+            gamingOptimizeStatus = "Optimize failed, staying on WARP"
+            if (sessionAlive(gen)) {
+                narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+            }
+            return
+        }
+        exitIp = trace.ip
+        exitCountry = trace.country
+        // The explicit Optimize order names the preferred
+        // road from here; written direct so no live switch
+        // queues behind the tournament that just proved it.
+        val protocol = when (winner.key) {
+            "wg" -> WarpProtocol.WIREGUARD
+            "h3-stun" -> WarpProtocol.MASQUE_H3
+            else -> WarpProtocol.MASQUE_H2
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_WARP_PROTOCOL, protocol.name).apply()
+        gamingMeasuredGen = gen
+        gamingOptimizeStatus =
+            "Best WARP road: ${carrierLabel(winner.key)}. " +
+                "WARP UDP quality ${finalQuality.word.name.lowercase()}, " +
+                "${finalQuality.medianMs} ms, " +
+                "${finalQuality.lossPercent}% loss"
+        LivingLog.log(
+            "NET", "gaming optimize winner",
+            mapOf(
+                "carrier" to winner.key,
+                "medianMs" to finalQuality.medianMs.toString(),
+                "lossPercent" to finalQuality.lossPercent.toString(),
+            ),
+        )
+        narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.GOOD)
+    }
+
+    /**
+     * Restore the road Optimize started from. True when
+     * that road stands serving again, proven or honestly
+     * unproven under the watcher; never a chained exit.
+     */
+    private fun restoreGamingRoad(
+        gen: Int,
+        context: Context,
+        previousCarrier: String?,
+        networkAtStart: String?,
+    ): Boolean {
+        if (!sessionAlive(gen) || !isWarpOnly()) return false
+        if (AetherSupervisor.networkKey != networkAtStart) {
+            // Ground moved: the handover road owns the
+            // entry now; restoring an old-network road
+            // would fight it.
+            if (exitIp.isEmpty()) entryRestartPending.set(true)
+            return warpServingActive
+        }
+        if (previousCarrier != null &&
+            AetherSupervisor.runningCarrier?.type == previousCarrier &&
+            warpServingActive && exitIp.isNotEmpty()
+        ) {
+            return true
+        }
+        val carrier = previousCarrier?.let { carrierOf(it) }
+        return withRebuildLock("rebuild") {
+            if (!sessionAlive(gen) || networkDown) {
+                return@withRebuildLock false
+            }
+            noteNetworkKey(context)
+            val started = if (carrier != null) {
+                startEntryOwned(
+                    gen, context, "gaming optimize restore entry",
+                    carrierOverride = carrier,
+                    candidateOnly = true,
+                    totalBudgetMs = GAMING_OPTIMIZE_RESTORE_BUDGET_MS,
+                )
+            } else {
+                startEntryOwned(gen, context, "gaming optimize restore entry")
+            }
+            if (!started || !sessionAlive(gen)) {
+                entryRestartPending.set(true)
+                return@withRebuildLock false
+            }
+            serveWarpLocked(
+                gen, "WARP connected", StepTone.GOOD,
+                requireProof = false,
+            )
+        }
+    }
 
     /**
      * Actual standing entry, protocol and gateway, as one
@@ -3450,6 +4356,7 @@ object Engine {
      */
     fun pickSubscriptionConfig(context: Context, id: String) {
         appContext = context.applicationContext
+        clearGamingForNonWarpSelection(context, "exact selection")
         val raw = Subscriptions.singleRaw(context, id)
         if (raw == null) {
             LivingLog.log("POOL", "single config pick refused, unknown config")
@@ -3504,6 +4411,7 @@ object Engine {
      */
     fun pickSubscriptionExact(context: Context, id: String, raw: String) {
         appContext = context.applicationContext
+        clearGamingForNonWarpSelection(context, "exact selection")
         if (Subscriptions.kindOf(context, id) != Subscriptions.Kind.SUB ||
             raw !in Subscriptions.subRawSet(context, id)
         ) {
@@ -3633,6 +4541,9 @@ object Engine {
     }
 
     private fun selectPool(context: Context, code: String?) {
+        if (code != WARP_CODE) {
+            clearGamingForNonWarpSelection(context, "pool selection")
+        }
         // A pool choice supersedes any exact starred pick.
         if (SavedExits.exactPick(context) != null) {
             SavedExits.setExactPick(context, null)
@@ -3747,6 +4658,7 @@ object Engine {
         reason: String,
     ) {
         appContext = context.applicationContext
+        clearGamingForNonWarpSelection(context, "saved exact removed")
         if (selectedCountryCode != SAVED_CODE) return
         selectionGen.incrementAndGet()
         selectedCountryCode = null
@@ -3782,6 +4694,7 @@ object Engine {
      */
     fun pickSavedExact(context: Context, raw: String) {
         appContext = context.applicationContext
+        clearGamingForNonWarpSelection(context, "exact selection")
         if (!SavedExits.isStarred(context, raw)) {
             LivingLog.log("POOL", "exact saved pick refused, not starred")
             narrate("Config not found", StepKind.POOL, StepTone.WARN)
@@ -3817,6 +4730,13 @@ object Engine {
 
     /** Manual cleanness recheck: forced fetch, cache bypassed. */
     fun checkCleannessNow() {
+        if (gamingBackgroundPaused()) {
+            narrate(
+                "Cleanness waits until gaming ends",
+                StepKind.CLEAN, StepTone.WARN,
+            )
+            return
+        }
         if (phase != Phase.CONNECTED || networkDown) return
         val gen = sessionGen.get()
         val ip = exitIp
@@ -3868,7 +4788,7 @@ object Engine {
      * serving is dropped.
      */
     private fun scoreCleanness(gen: Int, ip: String, force: Boolean = false) {
-        if (networkDown) return
+        if (networkDown || gamingBackgroundPaused()) return
         val context = appContext ?: return
         // Identity captured at ask time: session, ownership
         // epoch and serving config. The same IP on a newer exit
@@ -4557,6 +5477,10 @@ object Engine {
             // New session, new ground (slice 1): queued switches,
             // epochs and single-flight flags from any earlier
             // session are reset, never carried into this one.
+            if (gamingOptimizing) {
+                gamingOptimizeCancel.set(true)
+                gamingOptimizeThread?.interrupt()
+            }
             pendingSwitch.set(null)
             pendingHandover.set(false)
             handoverDuringConnect.set(false)
@@ -6328,7 +7252,7 @@ object Engine {
         refillWindow: Boolean = false,
         excludeRaw: String? = null,
     ): Boolean = try {
-        if (isWarpOnly()) {
+        if (isWarpOnly() || gamingBackgroundPaused()) {
             false
         } else {
             fillSparesInner(gen, deadlineMs, refillWindow, excludeRaw)
@@ -13331,6 +14255,13 @@ object Engine {
                 return
             }
             shutdownInFlight = true
+            if (gamingOptimizing) {
+                gamingOptimizeCancel.set(true)
+                gamingOptimizeThread?.interrupt()
+            }
+            gamingOptimizePending.set(false)
+            gamingQuality = null
+            gamingOptimizeStatus = ""
             blockingHold = false
             alwaysOnActive = false
             lockdownActive = false
@@ -13688,6 +14619,7 @@ object Engine {
      * queued; the caller clears its pending flag only then.
      */
     private fun startListRefresh(context: Context, gen: Int): Boolean {
+        if (gamingBackgroundPaused()) return false
         synchronized(listRefreshLock) {
             if (listRefreshRunning.get()) {
                 if (listRefreshGen == gen) return true
@@ -13733,6 +14665,13 @@ object Engine {
                             return@thread
                         }
                         if (!networkDown) capture = captureSpawn(gen)
+                    }
+                    while (sessionAlive(gen) && gamingBackgroundPaused()) {
+                        try {
+                            Thread.sleep(2_000)
+                        } catch (e: InterruptedException) {
+                            return@thread
+                        }
                     }
                     if (!sessionAlive(gen)) return@thread
                     val cache = File(appCtx.filesDir, "mixed_cache.txt")
@@ -13846,6 +14785,9 @@ object Engine {
     private const val PREFS = "wayout_prefs"
     private const val KEY_COUNTRY = "country"
     private const val KEY_WARP_PROTOCOL = "warp_protocol"
+    private const val KEY_GAMING_MODE = "gaming_mode"
+    private const val GAMING_OPTIMIZE_START_BUDGET_MS = 75_000L
+    private const val GAMING_OPTIMIZE_RESTORE_BUDGET_MS = 90_000L
     private const val KEY_ROUTING_ENABLED = "routing_enabled"
     private const val KEY_MANUAL_BYPASS = "manual_bypass"
     private const val KEY_BYPASS_LAN = "bypass_lan"

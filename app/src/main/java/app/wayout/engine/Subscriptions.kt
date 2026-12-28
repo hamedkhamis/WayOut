@@ -563,6 +563,12 @@ object Subscriptions {
      * meanwhile; a failure keeps the old cache and stays due.
      */
     internal fun refreshDueAsync(context: Context, maxAgeMs: Long) {
+        if (Engine.gamingBackgroundPaused()) {
+            LivingLog.log(
+                "SUB", "subscription auto update deferred, gaming mode",
+            )
+            return
+        }
         val due = dueAutoUpdateIds(context, maxAgeMs)
         if (!AetherSupervisor.isRunning() && !CoreManager.isServingRunning()) {
             if (due.isEmpty()) return
@@ -589,6 +595,12 @@ object Subscriptions {
                         // Re-ask due per entry: a manual refresh
                         // or a switch off landing meanwhile is
                         // honored.
+                        while (Engine.gamingBackgroundPaused() &&
+                            (AetherSupervisor.isRunning() ||
+                                CoreManager.isServingRunning())
+                        ) {
+                            Thread.sleep(2_000)
+                        }
                         if (isStale(appContext, id, maxAgeMs)) {
                             refreshNow(appContext, id)
                         }

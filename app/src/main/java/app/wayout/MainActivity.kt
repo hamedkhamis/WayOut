@@ -302,6 +302,7 @@ class MainActivity : Activity() {
     private var sharePoll: Runnable? = null
     private var speedSheetSync: (() -> Unit)? = null
     private var cleannessSheetSync: (() -> Unit)? = null
+    private var gamingSheetSync: (() -> Unit)? = null
     private var lastStarred: Boolean? = null
     private var lastPinned: Boolean? = null
     // Line 2's live dot: pulses once per heartbeat update while visible.
@@ -2838,6 +2839,7 @@ class MainActivity : Activity() {
         sharePoll = null
         speedSheetSync = null
         cleannessSheetSync = null
+        gamingSheetSync = null
         for (sheet in liveSheets.toList()) sheet.dismissNow()
         for (panel in livePanels.toList()) panel.dismissNow()
         liveSheets.clear()
@@ -4094,6 +4096,12 @@ class MainActivity : Activity() {
         scheduleUpdateRetryIfConnected()
         speedSheetSync?.invoke()
         cleannessSheetSync?.invoke()
+        gamingSheetSync?.invoke()
+        if (!Engine.gamingBackgroundPaused() &&
+            Engine.phase == Engine.Phase.CONNECTED
+        ) {
+            maybeCheckAnnouncements()
+        }
         updateRings(displayPhase = displayPhase)
         val heroPhase = displayPhase
         val heroConnected = heroPhase == Engine.Phase.CONNECTED
@@ -7714,6 +7722,7 @@ class MainActivity : Activity() {
      * ignored there: it must never gate this check again.
      */
     private fun maybeAutoUpdateCheck() {
+        if (Engine.gamingBackgroundPaused()) return
         if (!UpdateCheckPolicy.shouldStartAutoCheck(
                 autoCheck = UpdatePrefs.autoCheck(this),
                 networkOff = UpdatePrefs.networkOff(this),
@@ -7796,6 +7805,7 @@ class MainActivity : Activity() {
      * the retry, never duplicate or lose it.
      */
     private fun scheduleUpdateRetryIfConnected() {
+        if (Engine.gamingBackgroundPaused()) return
         if (!updateRetryArmed || updateRetryScheduled ||
             Engine.phase != Engine.Phase.CONNECTED
         ) return
@@ -7894,6 +7904,7 @@ class MainActivity : Activity() {
      * cache, with no fetch beside the tunnel.
      */
     private fun maybeCheckAnnouncements() {
+        if (Engine.gamingBackgroundPaused()) return
         if (!alive() || announcementOpen || announcementChecking) return
         announcementChecking = true
         Thread({
@@ -11830,6 +11841,123 @@ class MainActivity : Activity() {
             )
             body.addView(row)
         }
+
+        // Gaming mode (user orders 2026-12-28): inside the
+        // WARP-only expansion only. No game identification,
+        // catalog, launcher offer or app picker. The switch
+        // persists at once and keeps the sheet open, so the
+        // quality line and Optimize stand in the same place;
+        // it selects WARP-only when turning on and keeps
+        // WARP-only selected when turning off. Preferred
+        // protocol rows above stay priority only.
+        body.addView(TextView(this).apply {
+            text = L10n.t("Gaming")
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textSize = DesignTokens.Type.Small
+            typeface = rajdhaniBold
+            setTextColor(palette.onSurfaceVariant)
+            setPadding(dp(DesignTokens.Space.S1), dp(12), dp(DesignTokens.Space.S1), 0)
+        })
+        body.addView(TextView(this).apply {
+            text = L10n.t(
+                "Whole phone traffic goes through WARP alone. " +
+                    "Background refreshes wait, the road is measured " +
+                    "with UDP, and Optimize tests each protocol " +
+                    "before you play. Your split tunneling settings " +
+                    "return when gaming ends.",
+            )
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textSize = DesignTokens.Type.Detail
+            setTextColor(palette.onSurfaceVariant)
+            setLineSpacing(0f, 1.2f)
+            setPadding(dp(DesignTokens.Space.S1), dp(8), dp(DesignTokens.Space.S1), dp(4))
+        })
+        var syncingGamingSwitch = false
+        val gamingSwitch = paletteSwitch(Engine.gamingMode(this)) { enabled ->
+            if (!syncingGamingSwitch) {
+                Engine.setGamingMode(this@MainActivity, enabled)
+                refresh()
+            }
+        }
+        body.addView(
+            switchRow("Gaming mode", gamingSwitch).apply {
+                setPadding(dp(DesignTokens.Space.S1), dp(4), dp(DesignTokens.Space.S1), dp(4))
+            },
+        )
+        val gamingStatus = TextView(this).apply {
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            textSize = DesignTokens.Type.Detail
+            setTextColor(palette.onSurfaceVariant)
+            setLineSpacing(0f, 1.2f)
+            setPadding(dp(DesignTokens.Space.S1), dp(4), dp(DesignTokens.Space.S1), dp(4))
+            visibility = View.GONE
+        }
+        body.addView(gamingStatus)
+        val optimizeButton = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            textSize = DesignTokens.Type.Body
+            typeface = rajdhaniBold
+            setTextColor(palette.onPrimary)
+            background = rounded(palette.primary, DesignTokens.Radius.Chip)
+            minimumHeight = dp(DesignTokens.Component.MinTouchDp)
+            setPadding(dp(DesignTokens.Space.S2), dp(10), dp(DesignTokens.Space.S2), dp(10))
+            setHapticClickListener {
+                Engine.optimizeWarpRoad(this@MainActivity)
+                refresh()
+            }
+        }
+        addPressScale(optimizeButton)
+        body.addView(
+            optimizeButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                setMargins(dp(DesignTokens.Space.S1), dp(4), dp(DesignTokens.Space.S1), dp(8))
+            },
+        )
+        fun syncGamingRow() {
+            val gaming = Engine.gamingMode(this@MainActivity)
+            if (gamingSwitch.isChecked != gaming) {
+                syncingGamingSwitch = true
+                gamingSwitch.isChecked = gaming
+                syncingGamingSwitch = false
+            }
+            optimizeButton.text = L10n.t(
+                if (Engine.gamingOptimizing) {
+                    "Cancel Optimize"
+                } else {
+                    "Optimize WARP road"
+                },
+            )
+            optimizeButton.contentDescription = optimizeButton.text
+            val quality = Engine.gamingQuality
+            val status = when {
+                Engine.gamingOptimizeStatus.isNotEmpty() ->
+                    Engine.gamingOptimizeStatus
+                quality != null -> {
+                    val q = quality.quality
+                    "WARP UDP quality ${q.word.name.lowercase()}: " +
+                        "${quality.carrierLabel}, ${q.medianMs} ms, " +
+                        "${q.lossPercent}% loss, jitter ${q.jitterMs} ms"
+                }
+                gaming -> "WARP UDP quality not measured yet"
+                else -> ""
+            }
+            gamingStatus.text = L10n.t(status)
+            gamingStatus.visibility =
+                if (status.isEmpty()) View.GONE else View.VISIBLE
+        }
+        gamingSheetSync = { syncGamingRow() }
+        syncGamingRow()
         val chevron = ImageView(this).apply {
             setImageResource(R.drawable.ic_chevron)
             setColorFilter(palette.onSurfaceVariant)
@@ -14772,7 +14900,15 @@ class MainActivity : Activity() {
                 jitterTile.text = "-"
                 noteView.text = L10n.t("Speed test servers are provided by public third parties. " +
                     "Special thanks to Apple, Cloudflare and Speedtest by Ookla.")
-                render(SpeedTest.start(provider, size, Engine.activeName, Engine.exitIp).state)
+                if (Engine.gamingBackgroundPaused()) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        L10n.t("Speed test waits until gaming ends"),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    render(SpeedTest.start(provider, size, Engine.activeName, Engine.exitIp).state)
+                }
             }
         }
 

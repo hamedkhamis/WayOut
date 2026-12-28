@@ -535,6 +535,48 @@ object L10n {
         Regex("""Only the first (\d+) links were added""") to { m ->
             "فقط ${faNum(m.groupValues[1])} لینک اول اضافه شد"
         },
+        Regex("""Optimizing WARP road: (.+)""") to { m ->
+            "در حال بهینه‌سازی مسیر WARP: ${m.groupValues[1]}"
+        },
+        Regex("""Best WARP road: (.+)\. WARP UDP quality (good|fair|poor|unknown), (\d+) ms, (\d+)% loss""") to { m ->
+            val word = when (m.groupValues[2]) {
+                "good" -> "خوب"
+                "fair" -> "متوسط"
+                "poor" -> "ضعیف"
+                else -> "نامعلوم"
+            }
+            "بهترین مسیر WARP: ${m.groupValues[1]}. کیفیت UDP در WARP $word است، ${m.groupValues[3]} ms، افت ${m.groupValues[4]}٪"
+        },
+        Regex("""WARP UDP quality (good|fair|poor|unknown): (.+), (\d+) ms, (\d+)% loss, jitter (\d+) ms""") to { m ->
+            val word = when (m.groupValues[1]) {
+                "good" -> "خوب"
+                "fair" -> "متوسط"
+                "poor" -> "ضعیف"
+                else -> "نامعلوم"
+            }
+            "کیفیت UDP در WARP $word است: ${m.groupValues[2]}، ${m.groupValues[3]} ms، افت ${m.groupValues[4]}٪، لرزش ${m.groupValues[5]} ms"
+        },
+        Regex("""Optimizing WARP road: (.+)""") to { m ->
+            "Оптимизация дороги WARP: ${m.groupValues[1]}"
+        },
+        Regex("""Best WARP road: (.+)\. WARP UDP quality (good|fair|poor|unknown), (\d+) ms, (\d+)% loss""") to { m ->
+            val word = when (m.groupValues[2]) {
+                "good" -> "хорошее"
+                "fair" -> "среднее"
+                "poor" -> "слабое"
+                else -> "неизвестно"
+            }
+            "Лучшая дорога WARP: ${m.groupValues[1]}. Качество UDP в WARP: $word, ${m.groupValues[3]} ms, потери ${m.groupValues[4]}%"
+        },
+        Regex("""WARP UDP quality (good|fair|poor|unknown): (.+), (\d+) ms, (\d+)% loss, jitter (\d+) ms""") to { m ->
+            val word = when (m.groupValues[1]) {
+                "good" -> "хорошее"
+                "fair" -> "среднее"
+                "poor" -> "слабое"
+                else -> "неизвестно"
+            }
+            "Качество UDP в WARP: $word: ${m.groupValues[2]}, ${m.groupValues[3]} ms, потери ${m.groupValues[4]}%, джиттер ${m.groupValues[5]} ms"
+        },
     )
 
     // Chinese dynamic sentences: counts take 个, no plural
@@ -641,6 +683,27 @@ object L10n {
         Regex("""One link failed: (.+)""") to { m -> "有一条链接失败：${m.groupValues[1]}" },
         Regex("""Only the first (\d+) links were added""") to { m ->
             "只添加了前 ${m.groupValues[1]} 条链接"
+        },
+        Regex("""Optimizing WARP road: (.+)""") to { m ->
+            "正在优化 WARP 线路：${m.groupValues[1]}"
+        },
+        Regex("""Best WARP road: (.+)\. WARP UDP quality (good|fair|poor|unknown), (\d+) ms, (\d+)% loss""") to { m ->
+            val word = when (m.groupValues[2]) {
+                "good" -> "好"
+                "fair" -> "一般"
+                "poor" -> "差"
+                else -> "未知"
+            }
+            "最佳 WARP 线路：${m.groupValues[1]}。WARP UDP 质量$word，${m.groupValues[3]} ms，丢包 ${m.groupValues[4]}%"
+        },
+        Regex("""WARP UDP quality (good|fair|poor|unknown): (.+), (\d+) ms, (\d+)% loss, jitter (\d+) ms""") to { m ->
+            val word = when (m.groupValues[1]) {
+                "good" -> "好"
+                "fair" -> "一般"
+                "poor" -> "差"
+                else -> "未知"
+            }
+            "WARP UDP 质量$word：${m.groupValues[2]}，${m.groupValues[3]} ms，丢包 ${m.groupValues[4]}%，抖动 ${m.groupValues[5]} ms"
         },
     )
 
@@ -891,6 +954,31 @@ object L10n {
         "WireGuard" to "WireGuard",
         "Show WARP only options" to "نمایش گزینه‌های فقط WARP",
         "Hide WARP only options" to "پنهان کردن گزینه‌های فقط WARP",
+        "Gaming" to "بازی",
+        "Whole phone traffic goes through WARP alone. Background refreshes wait, the road is measured with UDP, and Optimize tests each protocol before you play. Your split tunneling settings return when gaming ends." to
+            "ترافیک همهٔ گوشی فقط از WARP می‌رود. به‌روزرسانی‌های پس‌زمینه صبر می‌کنند، مسیر با UDP سنجیده می‌شود و بهینه‌سازی پیش از بازی هر پروتکل را امتحان می‌کند. تنظیمات تونل جداگانهٔ شما با پایان بازی برمی‌گردد.",
+        "Gaming mode" to "حالت بازی",
+        "Optimize WARP road" to "بهینه‌سازی مسیر WARP",
+        "Cancel Optimize" to "لغو بهینه‌سازی",
+        "WARP UDP quality not measured yet" to "کیفیت UDP در WARP هنوز سنجیده نشده است",
+        "Speed test waits until gaming ends" to "تست سرعت تا پایان بازی صبر می‌کند",
+        "Cleanness waits until gaming ends" to "بررسی تمیزی تا پایان بازی صبر می‌کند",
+        "Gaming mode on" to "حالت بازی روشن شد",
+        "Gaming mode off" to "حالت بازی خاموش شد",
+        "Gaming mode on, whole phone applies on next connection" to
+            "حالت بازی روشن شد، همهٔ گوشی از اتصال بعدی اعمال می‌شود",
+        "Gaming mode off, split tunneling returns on next connection" to
+            "حالت بازی خاموش شد، تونل جداگانه از اتصال بعدی برمی‌گردد",
+        "Optimize will run after WARP connects" to
+            "بهینه‌سازی پس از وصل شدن WARP اجرا می‌شود",
+        "Optimizing WARP road..." to "در حال بهینه‌سازی مسیر WARP…",
+        "Optimize cancelled" to "بهینه‌سازی لغو شد",
+        "Optimize cancelled, staying on WARP" to
+            "بهینه‌سازی لغو شد، روی WARP می‌ماند",
+        "Optimize found no better road, staying on WARP" to
+            "بهینه‌سازی مسیر بهتری پیدا نکرد، روی WARP می‌ماند",
+        "Optimize failed, staying on WARP" to
+            "بهینه‌سازی نشد، روی WARP می‌ماند",
         "Ping" to "پینگ",
         "Ping. Tap to measure." to "پینگ. برای سنجش بزنید.",
         "Measuring…" to "در حال سنجش…",
@@ -1510,6 +1598,31 @@ object L10n {
         "WireGuard" to "WireGuard",
         "Show WARP only options" to "显示仅 WARP 选项",
         "Hide WARP only options" to "隐藏仅 WARP 选项",
+        "Gaming" to "游戏",
+        "Whole phone traffic goes through WARP alone. Background refreshes wait, the road is measured with UDP, and Optimize tests each protocol before you play. Your split tunneling settings return when gaming ends." to
+            "全手机流量只走 WARP。后台刷新会等待，线路用 UDP 测量，优化会在开打前测试每个协议。游戏结束后，分流设置会恢复。",
+        "Gaming mode" to "游戏模式",
+        "Optimize WARP road" to "优化 WARP 线路",
+        "Cancel Optimize" to "取消优化",
+        "WARP UDP quality not measured yet" to "尚未测量 WARP UDP 质量",
+        "Speed test waits until gaming ends" to "测速会等到游戏结束",
+        "Cleanness waits until gaming ends" to "纯净度检查会等到游戏结束",
+        "Gaming mode on" to "游戏模式已开启",
+        "Gaming mode off" to "游戏模式已关闭",
+        "Gaming mode on, whole phone applies on next connection" to
+            "游戏模式已开启，全手机范围从下次连接起生效",
+        "Gaming mode off, split tunneling returns on next connection" to
+            "游戏模式已关闭，分流从下次连接起恢复",
+        "Optimize will run after WARP connects" to
+            "优化会在 WARP 连接后运行",
+        "Optimizing WARP road..." to "正在优化 WARP 线路…",
+        "Optimize cancelled" to "优化已取消",
+        "Optimize cancelled, staying on WARP" to
+            "优化已取消，继续使用 WARP",
+        "Optimize found no better road, staying on WARP" to
+            "优化未找到更好的线路，继续使用 WARP",
+        "Optimize failed, staying on WARP" to
+            "优化失败，继续使用 WARP",
         "Ping" to "延迟",
         "Ping. Tap to measure." to "延迟。点按测量。",
         "Measuring…" to "测量中…",
@@ -2065,6 +2178,31 @@ object L10n {
         "WireGuard" to "WireGuard",
         "Show WARP only options" to "Показать параметры «Только WARP»",
         "Hide WARP only options" to "Скрыть параметры «Только WARP»",
+        "Gaming" to "Игры",
+        "Whole phone traffic goes through WARP alone. Background refreshes wait, the road is measured with UDP, and Optimize tests each protocol before you play. Your split tunneling settings return when gaming ends." to
+            "Трафик всего телефона идёт только через WARP. Фоновые обновления ждут, дорога измеряется по UDP, а оптимизация перед игрой проверяет каждый протокол. Настройки раздельного туннеля вернутся, когда игра закончится.",
+        "Gaming mode" to "Игровой режим",
+        "Optimize WARP road" to "Оптимизировать дорогу WARP",
+        "Cancel Optimize" to "Отменить оптимизацию",
+        "WARP UDP quality not measured yet" to "Качество UDP в WARP ещё не измерено",
+        "Speed test waits until gaming ends" to "Тест скорости подождёт до конца игры",
+        "Cleanness waits until gaming ends" to "Проверка чистоты подождёт до конца игры",
+        "Gaming mode on" to "Игровой режим включён",
+        "Gaming mode off" to "Игровой режим выключен",
+        "Gaming mode on, whole phone applies on next connection" to
+            "Игровой режим включён, весь телефон со следующего подключения",
+        "Gaming mode off, split tunneling returns on next connection" to
+            "Игровой режим выключен, раздельный туннель вернётся со следующего подключения",
+        "Optimize will run after WARP connects" to
+            "Оптимизация запустится после подключения WARP",
+        "Optimizing WARP road..." to "Оптимизация дороги WARP…",
+        "Optimize cancelled" to "Оптимизация отменена",
+        "Optimize cancelled, staying on WARP" to
+            "Оптимизация отменена, остаёмся на WARP",
+        "Optimize found no better road, staying on WARP" to
+            "Оптимизация не нашла лучшей дороги, остаёмся на WARP",
+        "Optimize failed, staying on WARP" to
+            "Оптимизация не удалась, остаёмся на WARP",
         "Ping" to "Пинг",
         "Ping. Tap to measure." to "Пинг. Нажмите, чтобы измерить.",
         "Measuring…" to "Измерение…",

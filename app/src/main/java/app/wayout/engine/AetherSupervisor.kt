@@ -1061,7 +1061,13 @@ object AetherSupervisor {
      * this start: its lead attempts run first under the
      * existing evidence cuts (WireGuard capped at 45 s an
      * attempt), then every other road follows as fallback,
-     * forced-family and WireGuard included. Null keeps the
+     * forced-family and WireGuard included.
+     * [candidateOnlyCarrier] is the Gaming Optimize road:
+     * only that carrier's lead and forced-family plans
+     * stand, remembered gateways first, ghost avoidance
+     * whole, under [totalBudgetMs] instead of the standing
+     * total bound, so one tournament candidate can never
+     * burn the full rotation. Null keeps the
      * standing order exactly: MASQUE both-family lead and
      * quick rotation first at unchanged speed, forced
      * v4/v6 after it, WireGuard v6 then v4, deep MASQUE
@@ -1078,6 +1084,8 @@ object AetherSupervisor {
         scanRoad: Boolean = false,
         verifiedScan: Boolean = false,
         preferredCarrier: Carrier? = null,
+        candidateOnlyCarrier: Carrier? = null,
+        totalBudgetMs: Long? = null,
     ): Boolean {
         val callerFn = LivingLog.callerName(1)
         val seq = startSeq.incrementAndGet()
@@ -1129,7 +1137,7 @@ object AetherSupervisor {
             val started = startBody(
                 context, seq, reason, callerFn, forgetRememberedGateway,
                 avoidance, escapeLeadCarrier, scanRoad, verifiedScan,
-                preferredCarrier,
+                preferredCarrier, candidateOnlyCarrier, totalBudgetMs,
             )
             // A process that died during the start, after the
             // greeting but before this return, had its death
@@ -1224,7 +1232,11 @@ object AetherSupervisor {
         scanRoad: Boolean = false,
         verifiedScan: Boolean = false,
         preferredCarrier: Carrier? = null,
+        candidateOnlyCarrier: Carrier? = null,
+        totalBudgetMs: Long? = null,
     ): Boolean {
+        val effectiveTotalBudgetMs = (totalBudgetMs ?: TOTAL_BUDGET_MS)
+            .coerceIn(1_000L, TOTAL_BUDGET_MS)
         val startStartedAt = SystemClock.elapsedRealtime()
         // Captured before the stop clears it: a condemned-road
         // restart must know which carrier just failed.
@@ -1581,10 +1593,13 @@ object AetherSupervisor {
                 }
             }
         }
-        fun addForcedFamily() {
+        fun addForcedFamily(onlyCarrier: Carrier? = null) {
             for (family in listOf(IpFamily.V4, IpFamily.V6)) {
                 if (!routeOpen(family)) continue
                 for (carrier in listOf(leadCarrier, otherCarrier)) {
+                    if (onlyCarrier != null && carrier != onlyCarrier) {
+                        continue
+                    }
                     // Learned or lead name and shape only:
                     // the forced road changes one variable,
                     // the family, never the whole rotation.
@@ -1635,6 +1650,27 @@ object AetherSupervisor {
             }
         }
         when {
+            candidateOnlyCarrier != null -> {
+                // Gaming Optimize candidate: this carrier
+                // alone. MASQUE lead combinations with
+                // remembered peers first, then its forced
+                // families where a route stands; WireGuard
+                // its two ironclad families. No other
+                // carrier, no deep pass, no explicit
+                // gateway list; ghost avoidance and the
+                // MCI chrome rule already filtered addPlan.
+                if (candidateOnlyCarrier == Carrier.WG) {
+                    addWireGuard(WG_PREFERRED_BUDGET_MS)
+                } else {
+                    for (combo in leadCombos(candidateOnlyCarrier)) {
+                        addPlan(
+                            candidateOnlyCarrier, combo.first,
+                            combo.second, 0, LEAD_ATTEMPT_BUDGET_MS,
+                        )
+                    }
+                    addForcedFamily(candidateOnlyCarrier)
+                }
+            }
             wireGuardLeads -> {
                 addWireGuard(WG_PREFERRED_BUDGET_MS)
                 addMasqueLeadQuick()
@@ -1688,7 +1724,7 @@ object AetherSupervisor {
                 "wgPreferredBudgetMs" to WG_PREFERRED_BUDGET_MS.toString(),
                 "noCandidateQuickMs" to NO_CANDIDATE_QUICK_MS.toString(),
                 "pinnedBudgetMs" to PINNED_BUDGET_MS.toString(),
-                "totalBudgetMs" to TOTAL_BUDGET_MS.toString(),
+                "totalBudgetMs" to effectiveTotalBudgetMs.toString(),
                 "ghostExact" to avoidance.exact.size.toString(),
                 "ghostNames" to avoidance.condemnedNames.size.toString(),
             ),
@@ -1728,13 +1764,13 @@ object AetherSupervisor {
             var peerAttempt = 0
               while (true) {
                 val elapsedMs = SystemClock.elapsedRealtime() - startStartedAt
-                if (elapsedMs >= TOTAL_BUDGET_MS) {
+                if (elapsedMs >= effectiveTotalBudgetMs) {
                     LivingLog.log(
                         "ENTRY", "aether rotation bound reached, giving up this start",
                         mapOf(
                             "startSeq" to seq.toString(), "attempts" to attempt.toString(),
                             "totalMs" to elapsedMs.toString(),
-                            "budgetMs" to TOTAL_BUDGET_MS.toString(),
+                            "budgetMs" to effectiveTotalBudgetMs.toString(),
                             "reason" to reason, "callerFn" to callerFn,
                         ),
                     )
@@ -1823,7 +1859,7 @@ object AetherSupervisor {
                 }
                 val proc = spawned.first
                 val spawnState = spawned.second
-                val remainingMs = TOTAL_BUDGET_MS -
+                val remainingMs = effectiveTotalBudgetMs -
                     (SystemClock.elapsedRealtime() - startStartedAt)
                 val peerRemainingMs = if (peer != null) {
                     (peerPhaseDeadlineMs - SystemClock.elapsedRealtime())
