@@ -13158,7 +13158,12 @@ class MainActivity : Activity() {
             states.addState(intArrayOf(android.R.attr.state_pressed), rounded(palette.surfaceContainerHigh, DesignTokens.Radius.Chip))
             states.addState(intArrayOf(), rounded(Color.TRANSPARENT, DesignTokens.Radius.Chip))
             background = states
-            contentDescription = L10n.t(label) +
+            // A spanned label (Iran's lion-and-sun image) is
+            // not a String for L10n.t, and its object
+            // replacement placeholder must never be read
+            // aloud: the description carries the plain name.
+            contentDescription = ((label as? String)?.let { L10n.t(it) }
+                ?: label.toString().replace("\uFFFC", "").trim()) +
                 if (Engine.selectedCountryCode == code) L10n.t(", selected") else ""
             setHapticClickListener {
                 Engine.setCountry(this@MainActivity, code)
