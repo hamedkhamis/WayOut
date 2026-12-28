@@ -317,6 +317,9 @@ class MainActivity : Activity() {
     private lateinit var pinView: ImageView
     private lateinit var line1View: TextView
     private lateinit var line2View: TextView
+    private lateinit var pingChip: TextView
+    private var pingMeasuring: Boolean = false
+    private var pingNoReply: Boolean = false
     private lateinit var line3Row: LinearLayout
     private lateinit var percentView: TextView
     private lateinit var levelView: TextView
@@ -1811,6 +1814,57 @@ class MainActivity : Activity() {
         line2Row.addView(
             line2View,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        // The ping stands in a chip of its own at the logical
+        // end of line 2 (user order 2026-12-28): in Persian
+        // that is the left, exactly where the latency read
+        // before, with the IP and live dot at the right. The
+        // chip is clickable and measures the ping on tap
+        // through Engine.manualPing; the card's own tap
+        // (cleanness) never fires from the chip because the
+        // chip consumes its click. Its height rides the
+        // line 2 tier plus a small pad, so no fit tier grows
+        // a new row.
+        pingChip = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = ts(DesignTokens.Type.Detail)
+            fitText(ts(DesignTokens.Type.Detail))
+            typeface = rajdhaniBold
+            setTextColor(palette.primary)
+            background = rounded(
+                palette.surfaceContainerHigh,
+                DesignTokens.Radius.Full,
+                palette.outlineVariant,
+            )
+            setPadding(layoutDp(10), layoutDp(2), layoutDp(10), layoutDp(2))
+            minimumHeight = layoutDp(mainFit.statusLine2Dp + 8)
+            minWidth = layoutDp(64)
+            maxLines = 1
+            visibility = View.INVISIBLE
+            contentDescription = L10n.t("Ping. Tap to measure.")
+            runCatching { fontFeatureSettings = "tnum" }
+            setHapticClickListener {
+                if (!pingMeasuring && Engine.manualPing { delay ->
+                        handler.post {
+                            pingMeasuring = false
+                            pingNoReply = delay < 0
+                            if (alive()) refresh()
+                        }
+                    }
+                ) {
+                    pingMeasuring = true
+                    pingNoReply = false
+                    refresh()
+                }
+            }
+        }
+        addPressScale(pingChip)
+        line2Row.addView(
+            pingChip,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = layoutDp(8) },
         )
         line2Row.minimumHeight = layoutDp(mainFit.statusLine2Dp)
         statusCard.addView(
@@ -4147,6 +4201,7 @@ class MainActivity : Activity() {
                 setVisibilityIfChanged(liveDot, View.VISIBLE)
                 val target = pingSnapshot
                 if (target > 0 && target != pingTarget) {
+                    pingNoReply = false
                     // A new heartbeat measurement landed on line 2:
                     // the live dot pulses once for it.
                     pulseDot()
@@ -4162,10 +4217,7 @@ class MainActivity : Activity() {
                             interpolator = DecelerateInterpolator()
                             addUpdateListener { animator ->
                                 pingShown = (animator.animatedValue as Float).roundToLong()
-                                setRawTextIfChanged(
-                                    line2View,
-                                    composeLine2(exitIpSnapshot),
-                                )
+                                renderPingChip()
                             }
                             start()
                         }
@@ -4174,6 +4226,8 @@ class MainActivity : Activity() {
                 setRawTextIfChanged(
                     line2View, composeLine2(exitIpSnapshot),
                 )
+                setVisibilityIfChanged(pingChip, View.VISIBLE)
+                renderPingChip()
                 renderGauge(exitIpSnapshot)
             }
             connected -> {
@@ -4188,21 +4242,27 @@ class MainActivity : Activity() {
                     liveDot,
                     if (pingSnapshot > 0) View.VISIBLE else View.INVISIBLE,
                 )
-                setRawTextIfChanged(
-                    line2View,
-                    if (pingSnapshot > 0) "$pingSnapshot ms" else "",
-                )
+                setRawTextIfChanged(line2View, "")
+                if (pingSnapshot > 0 && pingTarget < 0) {
+                    pingTarget = pingSnapshot
+                    pingShown = pingSnapshot
+                }
+                setVisibilityIfChanged(pingChip, View.VISIBLE)
+                renderPingChip()
                 renderGauge(exitIpSnapshot)
             }
             connecting -> {
                 stopPingTween()
                 setVisibilityIfChanged(liveDot, View.INVISIBLE)
+                setVisibilityIfChanged(pingChip, View.INVISIBLE)
                 val selected = Countries.of(selectedCodeSnapshot)
                 when {
                     selectedCodeSnapshot == Engine.WARP_CODE ->
                         setTextIfChanged(line1View, "WARP only")
                     selectedCodeSnapshot == Engine.SAVED_CODE ->
-                        setTextIfChanged(line1View, "Saved exits")
+                        setRawTextIfChanged(
+                            line1View, savedSelectionLabel(),
+                        )
                     selected != null -> setCountryFlagText(
                         line1View, selected.code, selected.name,
                     )
@@ -4226,6 +4286,7 @@ class MainActivity : Activity() {
             failed -> {
                 stopPingTween()
                 setVisibilityIfChanged(liveDot, View.INVISIBLE)
+                setVisibilityIfChanged(pingChip, View.INVISIBLE)
                 if (blockingHoldSnapshot) {
                     setTextIfChanged(line1View, "Traffic blocked")
                     setTextIfChanged(line2View, statusLineSnapshot)
@@ -4239,6 +4300,7 @@ class MainActivity : Activity() {
             else -> {
                 stopPingTween()
                 setVisibilityIfChanged(liveDot, View.INVISIBLE)
+                setVisibilityIfChanged(pingChip, View.INVISIBLE)
                 setTextIfChanged(line1View, "Not connected")
                 line1View.setTextColor(palette.onSurfaceVariant)
                 setTextIfChanged(line2View, "")
@@ -4281,7 +4343,9 @@ class MainActivity : Activity() {
             selectedCodeSnapshot == Engine.WARP_CODE ->
                 setTextIfChanged(countryValueView, "WARP only")
             selectedCodeSnapshot == Engine.SAVED_CODE ->
-                setTextIfChanged(countryValueView, "Saved exits")
+                setRawTextIfChanged(
+                    countryValueView, savedSelectionLabel(),
+                )
             selected != null && washCode == FlagWashPolicy.normalize(
                 selectedCodeSnapshot,
             ) && flagWashView.isShowing(washCode) ->
@@ -4319,15 +4383,43 @@ class MainActivity : Activity() {
         pingAnimator = null
         pingTarget = -1
         pingShown = -1
+        pingNoReply = false
     }
 
-    /** Line 2 while connected: the exit IP and the latency as currently displayed (it tweens). */
+    /** Line 2 while connected: the exit IP alone; the ping stands in its own chip. */
     private fun composeLine2(exitIp: String): String {
-        val raw = if (pingShown > 0) "$exitIp · $pingShown ms" else exitIp
-        // Persian: isolate IP and latency as separate Latin
-        // units so the RTL paragraph keeps IP at the start
-        // beside the live dot instead of reversing blocks.
-        return if (L10n.isFa) BidiPolicy.isolateLatinRuns(raw) else raw
+        // Persian: isolate the IP as one Latin unit so the
+        // RTL paragraph keeps it at the start beside the
+        // live dot instead of reversing blocks.
+        return if (L10n.isFa) BidiPolicy.isolateLatinRuns(exitIp) else exitIp
+    }
+
+    /**
+     * The ping chip's text, one state at a time: measuring
+     * while a manual ping runs, no reply after a manual
+     * silence, the tweened latency while one stands, and
+     * the word Ping before any measurement. The latency is
+     * one LTR isolate in Persian so number and unit never
+     * reverse inside the chip.
+     */
+    private fun renderPingChip() {
+        if (!::pingChip.isInitialized) return
+        when {
+            pingMeasuring ->
+                setTextIfChanged(pingChip, "Measuring…")
+            pingNoReply ->
+                setTextIfChanged(pingChip, "No reply")
+            pingShown > 0 -> setRawTextIfChanged(
+                pingChip,
+                if (L10n.isFa) {
+                    "${BidiPolicy.LRI}$pingShown ms${BidiPolicy.PDI}"
+                } else {
+                    "$pingShown ms"
+                },
+            )
+            else -> setTextIfChanged(pingChip, "Ping")
+        }
+        pingChip.contentDescription = L10n.t("Ping. Tap to measure.")
     }
 
     /**
@@ -4883,6 +4975,15 @@ class MainActivity : Activity() {
             dialog = Dialog(this@MainActivity)
             localeTextDirection(root)
             dialog.setContentView(root)
+            // No platform window animation beside our
+            // own: the Material dialog theme fades the
+            // whole window in and out while the sheet
+            // itself translates and the scrim fades, so
+            // opening and closing showed the sheet twice
+            // overlapping, once at rest fading and once
+            // travelling (device video 2026-12-28). The
+            // manual enter and exit own the motion alone.
+            dialog.window?.setWindowAnimations(0)
             // Not framework-cancelable: back and outside touches reach
             // the animated exit through our own handlers, never an
             // instant framework dismiss.
@@ -6448,6 +6549,15 @@ class MainActivity : Activity() {
             dialog = Dialog(this@MainActivity)
             localeTextDirection(root)
             dialog.setContentView(root)
+            // No platform window animation beside our
+            // own: the Material dialog theme fades the
+            // whole window in and out while the sheet
+            // itself translates and the scrim fades, so
+            // opening and closing showed the sheet twice
+            // overlapping, once at rest fading and once
+            // travelling (device video 2026-12-28). The
+            // manual enter and exit own the motion alone.
+            dialog.window?.setWindowAnimations(0)
             // Not framework-cancelable, and no framework
             // cancel-on-touch-outside either: back reaches the
             // animated exit through our own handler, and an outside
@@ -8879,6 +8989,13 @@ class MainActivity : Activity() {
         row.addView(
             TextView(this).apply {
                 text = L10n.t(label)
+                // Logical start beside the switch in
+                // every script, the selectorLabel road:
+                // a Latin-carrying label must not align
+                // by its first strong character.
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                textDirection = appTextDirection()
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Body
                 setTextColor(palette.onSurface)
             },
@@ -9226,6 +9343,9 @@ class MainActivity : Activity() {
                 texts.addView(
                     TextView(this@MainActivity).apply {
                         text = L10n.isolate(entry.label)
+                        gravity = Gravity.START
+                        textDirection = appTextDirection()
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         textSize = DesignTokens.Type.Body
                         setTextColor(palette.onSurface)
                         fitText(DesignTokens.Type.Body)
@@ -9238,6 +9358,9 @@ class MainActivity : Activity() {
                 texts.addView(
                     TextView(this@MainActivity).apply {
                         text = entry.packageName
+                        gravity = Gravity.START
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         textSize = DesignTokens.Type.Small
                         setTextColor(palette.onSurfaceVariant)
                         ellipsize = TextUtils.TruncateAt.MIDDLE
@@ -11232,6 +11355,8 @@ class MainActivity : Activity() {
         sheet.addView(TextView(this).apply {
             text = L10n.t("Exit country")
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.SheetTitle
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
@@ -11239,6 +11364,8 @@ class MainActivity : Activity() {
         sheet.addView(TextView(this).apply {
             text = L10n.t("Exits are tried in random order. The first that answers serves.")
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S1))
@@ -11640,6 +11767,8 @@ class MainActivity : Activity() {
                     "if it cannot carry the traffic.",
             )
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.2f)
@@ -11648,6 +11777,8 @@ class MainActivity : Activity() {
         body.addView(TextView(this).apply {
             text = L10n.t("Preferred protocol")
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             typeface = rajdhaniBold
             setTextColor(palette.onSurfaceVariant)
@@ -11682,13 +11813,19 @@ class MainActivity : Activity() {
             }
             addPressScale(row)
             row.addView(selectedCheckSlot(preferred == protocol))
+            // The founded selector label, never a hand
+            // rolled one: MASQUE h2, MASQUE h3 and
+            // WireGuard are Latin in every language, and a
+            // weighted label with default direction aligns
+            // by its first strong character, so in Persian
+            // they hugged the left edge while Automatic
+            // stood at the right (device screenshot
+            // 2026-12-28). selectorLabel pins app text
+            // direction and view-start alignment, so every
+            // protocol stands at the logical start beside
+            // its check, right in Persian, left elsewhere.
             row.addView(
-                TextView(this).apply {
-                    text = L10n.t(label)
-                    gravity = Gravity.START
-                    textSize = DesignTokens.Type.Body
-                    setTextColor(palette.onSurface)
-                },
+                selectorLabel(L10n.t(label)),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             body.addView(row)
@@ -11714,6 +11851,8 @@ class MainActivity : Activity() {
         texts.addView(TextView(this).apply {
             text = L10n.t("WARP only")
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
@@ -11721,6 +11860,8 @@ class MainActivity : Activity() {
         texts.addView(TextView(this).apply {
             text = L10n.t("No exit config. Straight through WARP.")
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         })
@@ -11779,6 +11920,8 @@ class MainActivity : Activity() {
     private fun savedExitsEntry(session: SheetSession): View {
         var lastRemovedSaved: SavedExits.Saved? =
             preservedCountry?.lastRemovedSaved
+        var lastRemovedWasExactSaved =
+            preservedCountry?.lastRemovedWasExactSaved == true
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -11801,9 +11944,20 @@ class MainActivity : Activity() {
                         if (!SavedExits.isStarred(this@MainActivity, removed.raw)) {
                             SavedExits.toggleStar(this@MainActivity, removed)
                         }
+                        if (lastRemovedWasExactSaved &&
+                            SavedExits.isStarred(
+                                this@MainActivity, removed.raw,
+                            )
+                        ) {
+                            Engine.pickSavedExact(
+                                this@MainActivity, removed.raw,
+                            )
+                        }
                         lastRemovedSaved = null
+                        lastRemovedWasExactSaved = false
                         preservedCountry = preservedCountry?.copy(
                             lastRemovedSaved = null,
+                            lastRemovedWasExactSaved = false,
                         )
                         Engine.onFavoritesChanged()
                         renderBody()
@@ -11831,10 +11985,12 @@ class MainActivity : Activity() {
                     states.addState(intArrayOf(), rounded(Color.TRANSPARENT, DesignTokens.Radius.Chip))
                     background = states
                     contentDescription = L10n.t("Use this saved exit")
-                    // Exact pick: this starred config, checked
-                    // and proven live, or remembered for next
-                    // connect when off. Header still selects
-                    // the whole saved pool. X keeps removal.
+                    // Exact pick: this starred config is
+                    // the standing selection, checked and
+                    // proven live or at every next connect,
+                    // across disconnect and process restart.
+                    // Header still selects the whole saved
+                    // pool. X keeps removal.
                     setHapticClickListener {
                         Engine.pickSavedExact(this@MainActivity, entry.raw)
                         session.dismiss()
@@ -11844,18 +12000,30 @@ class MainActivity : Activity() {
                 addPressScale(row)
                 val countryName = if (entry.country.isNotEmpty()) Countries.nameOf(entry.country) else ""
                 row.addView(
-                    selectedCheckSlot(SavedExits.exactPick(this) == entry.raw),
+                    selectedCheckSlot(
+                        Engine.selectedCountryCode ==
+                            Engine.SAVED_CODE &&
+                            SavedExits.exactPick(this) == entry.raw
+                    ),
                 )
                 row.addView(
                     TextView(this).apply {
                         textSize = DesignTokens.Type.Body
-                        text = countryFlagLabel(
+                        // Logical start in every script: an
+                        // IP-only label is Latin digits and
+                        // must not hug the trailing edge in
+                        // Persian (same family as the WARP
+                        // protocol rows, 2026-12-28).
+                        gravity = Gravity.START
+                        textDirection = appTextDirection()
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                        text = isolateFlagLabel(countryFlagLabel(
                             this, entry.country,
                             listOf(countryName, entry.exitIp)
                                 .filter { it.isNotEmpty() }
                                 .joinToString("  "),
                             "  ",
-                        )
+                        ))
                         setTextColor(palette.onSurface)
                     },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -11869,20 +12037,43 @@ class MainActivity : Activity() {
                     setTextColor(palette.onSurfaceVariant)
                     contentDescription = L10n.t("Remove from saved exits")
                     setHapticClickListener {
+                        val wasExactSavedSelection =
+                            Engine.selectedCountryCode ==
+                                Engine.SAVED_CODE &&
+                                SavedExits.exactPick(
+                                    this@MainActivity,
+                                ) == entry.raw
                         lastRemovedSaved = entry
+                        lastRemovedWasExactSaved =
+                            wasExactSavedSelection
                         preservedCountry = preservedCountry?.copy(
                             lastRemovedSaved = entry,
+                            lastRemovedWasExactSaved =
+                                wasExactSavedSelection,
                         )
                         val wasPool =
                             Engine.selectedCountryCode == Engine.SAVED_CODE
                         SavedExits.remove(this@MainActivity, entry.raw)
-                        // Founded safe fallback, kept and named:
-                        // removing the last saved exit while Saved
-                        // is selected falls back to Automatic
-                        // instead of pointing at an empty pool.
-                        if (wasPool &&
+                        if (wasExactSavedSelection) {
+                            // The chosen config is gone: clear
+                            // to Automatic for the next
+                            // connection, never silently revert
+                            // to the whole Saved pool and pick
+                            // another saved exit at random.
+                            // Undo above restores star and
+                            // exact selection together.
+                            Engine.clearSavedExactSelectionToAutomatic(
+                                this@MainActivity,
+                                "exact saved exit removed",
+                            )
+                        } else if (wasPool &&
                             SavedExits.all(this@MainActivity).isEmpty()
                         ) {
+                            // Founded safe fallback, kept and
+                            // named: removing the last saved
+                            // exit while the Saved pool is
+                            // selected falls back to Automatic
+                            // instead of an empty pool.
                             Engine.setCountry(this@MainActivity, null)
                         }
                         Engine.onFavoritesChanged()
@@ -11913,12 +12104,18 @@ class MainActivity : Activity() {
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(this).apply {
             text = L10n.t("⭐ Saved exits")
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
         texts.addView(TextView(this).apply {
             text = L10n.t("Starred exits only, checked first")
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         })
@@ -11928,7 +12125,14 @@ class MainActivity : Activity() {
             refresh()
         }
         header.addView(
-            selectedCheckSlot(Engine.selectedCountryCode == Engine.SAVED_CODE),
+            // Pool check only: an exact saved row carries
+            // its own check, the header never claims the
+            // whole pool was chosen beside it. Same shape
+            // as the whole-subscription row.
+            selectedCheckSlot(
+                Engine.selectedCountryCode == Engine.SAVED_CODE &&
+                    SavedExits.exactPick(this) == null
+            ),
         )
         header.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         chevron.setHapticClickListener {
@@ -12003,6 +12207,37 @@ class MainActivity : Activity() {
         subLabelCode = code
         subLabelName = name
         return name
+    }
+
+    /**
+     * Country-card label for the Saved selection: the pool
+     * alone reads Saved exits; a standing exact row names
+     * that one config beside it, so reopening the app shows
+     * the exact choice, not merely the pool. Dynamic country,
+     * IP ride an isolate, logical start alignment
+     * is the card's own, and no new string is introduced.
+     */
+    private fun savedSelectionLabel(): String {
+        val exact = SavedExits.exactPick(this)
+            ?: return L10n.t("Saved exits")
+        val entry = SavedExits.all(this)
+            .firstOrNull { it.raw == exact }
+            ?: return L10n.t("Saved exits")
+        val detail = listOf(
+            if (entry.country.isNotEmpty()) {
+                Countries.nameOf(entry.country)
+            } else {
+                ""
+            },
+            entry.exitIp,
+        ).filter { it.isNotEmpty() }
+            .joinToString("  ")
+        return if (detail.isEmpty()) {
+            L10n.t("Saved exits")
+        } else {
+            L10n.t("Saved exits") + " \u00b7 " +
+                L10n.isolate(detail)
+        }
     }
 
     private fun toast(text: String) {
@@ -12221,13 +12456,23 @@ class MainActivity : Activity() {
                     val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     texts.addView(TextView(this).apply {
                         textSize = DesignTokens.Type.Body
-                        text = iranFlagSpanned(this, entry.name)
+                        // External names are usually Latin:
+                        // pin logical start so they stand
+                        // beside the check in Persian too,
+                        // never at the trailing edge.
+                        gravity = Gravity.START
+                        textDirection = appTextDirection()
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                        text = isolateFlagLabel(iranFlagSpanned(this, entry.name))
                         setTextColor(palette.onSurface)
                         fitText(DesignTokens.Type.Body, lines = 2)
                     })
                     if (entry.detail.isNotEmpty()) {
                         texts.addView(TextView(this).apply {
                             text = entry.detail
+                            gravity = Gravity.START
+                            textDirection = appTextDirection()
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             textSize = DesignTokens.Type.Small
                             setTextColor(palette.onSurfaceVariant)
                             fitText(DesignTokens.Type.Small)
@@ -12304,7 +12549,10 @@ class MainActivity : Activity() {
                 addPressScale(headerRow)
                 val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 texts.addView(TextView(this).apply {
-                    text = iranFlagSpanned(this, entry.name)
+                    gravity = Gravity.START
+                    textDirection = appTextDirection()
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    text = isolateFlagLabel(iranFlagSpanned(this, entry.name))
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniBold
                     setTextColor(palette.onSurface)
@@ -12325,6 +12573,9 @@ class MainActivity : Activity() {
                 ).filter { it.isNotEmpty() }.joinToString(" \u00b7 ")
                 texts.addView(TextView(this).apply {
                     text = detail
+                    gravity = Gravity.START
+                    textDirection = appTextDirection()
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     textSize = DesignTokens.Type.Small
                     setTextColor(palette.onSurfaceVariant)
                     fitText(DesignTokens.Type.Small)
@@ -12604,6 +12855,9 @@ class MainActivity : Activity() {
                     wholeRow.addView(
                         TextView(this).apply {
                             text = L10n.t("Use whole subscription")
+                            gravity = Gravity.START
+                            textDirection = appTextDirection()
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             textSize = DesignTokens.Type.Body
                             typeface = rajdhaniBold
                             setTextColor(palette.primary)
@@ -12666,13 +12920,19 @@ class MainActivity : Activity() {
                             orientation = LinearLayout.VERTICAL
                         }
                         configTexts.addView(TextView(this).apply {
-                            text = config.name
+                            gravity = Gravity.START
+                            textDirection = appTextDirection()
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                            text = isolateFlagLabel(iranFlagSpanned(this, config.name))
                             textSize = DesignTokens.Type.Body
                             setTextColor(palette.onSurface)
                             fitText(DesignTokens.Type.Body, lines = 2)
                         })
                         configTexts.addView(TextView(this).apply {
                             text = config.detail
+                            gravity = Gravity.START
+                            textDirection = appTextDirection()
+                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             textSize = DesignTokens.Type.Small
                             setTextColor(palette.onSurfaceVariant)
                             fitText(DesignTokens.Type.Small)
@@ -12794,12 +13054,18 @@ class MainActivity : Activity() {
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(this).apply {
             text = L10n.t("📚 Subscriptions")
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
         texts.addView(TextView(this).apply {
             text = L10n.t("Your links and single configs, checked first")
+            gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         })
@@ -13179,6 +13445,8 @@ class MainActivity : Activity() {
             // and the name reads right-aligned beside it.
             text = (label as? String)?.let { L10n.t(it) } ?: label
             gravity = Gravity.START
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
         })
@@ -13186,6 +13454,8 @@ class MainActivity : Activity() {
             texts.addView(TextView(this).apply {
                 text = L10n.t(sub)
                 gravity = Gravity.START
+                textDirection = appTextDirection()
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Small
                 setTextColor(palette.onSurfaceVariant)
             })
@@ -13230,7 +13500,16 @@ class MainActivity : Activity() {
         // logic counts step rows only.
         val entryText = TextView(this).apply {
             gravity = Gravity.START
-            textDirection = View.TEXT_DIRECTION_LTR
+            // App direction and view-start alignment:
+            // in Persian the rectangle reads right to
+            // left like every step row, icon at the
+            // logical start and the Latin protocol, IP
+            // and port right-aligned as one LRI isolate
+            // that never reverses internally (device
+            // screenshot 2026-12-28). Other languages
+            // keep the left-aligned reading.
+            textDirection = appTextDirection()
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Detail
             typeface = rajdhaniSemiBold
             setTextColor(palette.onSurface)
@@ -13666,16 +13945,18 @@ class MainActivity : Activity() {
      * steps list and styled as one of its step rows: the
      * entry icon in its tinted chip, then protocol, IP
      * and port. It is never a subtitle under the title.
-     * The row reads left to right in every language,
-     * because the line is Latin jargon and digits and
-     * must never reverse in Persian.
+     * The row follows the app direction exactly like a
+     * step row: icon at the logical start, right in
+     * Persian and left in the other languages. The
+     * Latin line itself rides one LRI isolate, so its
+     * internal order never reverses while the whole
+     * line stands at the logical start.
      */
     private fun buildHistoryEntryRow(text: TextView): View {
         val accent = stepAccent(StepKind.ENTRY)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
             setPadding(pctW(0.028f), pctH(0.009f), pctW(0.028f), pctH(0.009f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -13891,6 +14172,8 @@ class MainActivity : Activity() {
             TextView(this).apply {
                 text = L10n.t(step.text)
                 gravity = Gravity.START
+                textDirection = appTextDirection()
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Detail
                 if (step.tone == StepTone.GOOD || step.tone == StepTone.BAD) {
                     typeface = rajdhaniSemiBold
@@ -16531,6 +16814,9 @@ class MainActivity : Activity() {
 
     private fun sheetTitle(text: String): TextView = TextView(this).apply {
         this.text = L10n.t(text)
+        gravity = Gravity.START
+        textDirection = appTextDirection()
+        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         textSize = DesignTokens.Type.SheetTitle
         typeface = rajdhaniBold
         setTextColor(palette.onSurface)
@@ -17486,6 +17772,9 @@ class MainActivity : Activity() {
             // The WARP only explanation and protocol rows
             // stand open across rotation, like Saved.
             val warpExpanded: Boolean = false,
+            // Undoing a removal restores the standing exact
+            // selection too when the removed row was it.
+            val lastRemovedWasExactSaved: Boolean = false,
         )
 
         private data class PreservedAddSubscription(

@@ -168,4 +168,38 @@ class EngineAuditTest {
         val core = source("CoreManager.kt")
         assertTrue(core.contains("internal fun startServingWarpOnly("))
     }
+
+    @Test
+    fun savedExactSelectionIsStandingNotConsumed() {
+        val engine = source("Engine.kt")
+        val saved = source("SavedExits.kt")
+        // Proof keeps a Saved exact row, consumes only the
+        // one-shot single and contained roads.
+        assertTrue(engine.contains("SavedExits.exactPickAfterProof("))
+        assertTrue(saved.contains("selectedPoolCode != \"SAVED\""))
+        assertTrue(saved.contains("root.put(\"exactPick\", exactPickRaw ?: \"\")"))
+        assertTrue(saved.contains("val pickStored = optText(root, \"exactPick\")"))
+        // Already serving still records the selection first.
+        val pick = engine.substringAfter("fun pickSavedExact")
+            .substringBefore("fun checkCleannessNow")
+        assertTrue(
+            pick.indexOf("SavedExits.setExactPick(context, raw)") <
+                pick.indexOf("Already on this saved exit"),
+        )
+        assertTrue(pick.contains("SavedExits.isStarred(context, raw)"))
+        // Pool header choice clears the exact pick; removal
+        // of the exact config clears to Automatic, never to
+        // a random whole-Saved-pool pick.
+        assertTrue(engine.contains("exact saved pick cleared by pool choice"))
+        assertTrue(
+            engine.contains(
+                "exact saved selection removed, selection cleared to automatic",
+            ),
+        )
+        assertTrue(
+            engine.contains(
+                "exact saved selection gone at connect, cleared to automatic",
+            ),
+        )
+    }
 }

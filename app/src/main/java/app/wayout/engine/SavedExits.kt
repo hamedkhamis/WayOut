@@ -676,20 +676,47 @@ object SavedExits {
     }
 
     /**
-     * Exact sole pick for next connect or live switch; consumed
-     * on proven serve, not a pin. The pick may be a starred
-     * exit, a single pasted config, or any one config inside
-     * any pasted subscription (user order 2026-12-21: every
-     * single config in every single subscription selectable
-     * solely). It is stored here only because this file is the
-     * one small persisted seat beside the pin; being unstarred
-     * is never a refusal, the same road setPinned takes.
-     * Engine judges subscription membership before it calls
-     * this, so an unreadable link is the only refusal left.
+     * Exact sole pick for next connect or live switch, not a
+     * pin. A starred Saved exit pick is the standing selection
+     * (user ruling 2026-12-28): proven serve does not consume
+     * it, so disconnect, reconnect and a full process restart
+     * return to that same config until the user chooses the
+     * Saved pool, another pool, another exact config, or the
+     * saved entry is removed. A single pasted config and one
+     * config inside a pasted subscription keep their founded
+     * one-shot contract and are consumed on proven serve
+     * (user order 2026-12-21: every single config in every
+     * single subscription selectable solely). The pick is
+     * stored here only because this file is the one small
+     * persisted seat beside the pin; being unstarred is never
+     * a refusal here, the same road setPinned takes. Engine
+     * judges Saved and subscription membership before it
+     * calls this, so an unreadable link is the only refusal
+     * left at this seat.
      */
     fun exactPick(context: Context): String? = synchronized(lock) {
         ensureLoaded(context)
         exactPickRaw
+    }
+
+    /**
+     * Pure proof verdict, unit-tested across a stored-state
+     * reload: a proven Saved exact selection stands for the
+     * next connection, while a proven one-shot single or
+     * contained subscription pick is consumed. Proof of a
+     * different config never spends the standing pick.
+     */
+    internal fun exactPickAfterProof(
+        selectedPoolCode: String?,
+        exactRaw: String?,
+        provenRaw: String?,
+    ): String? = if (
+        exactRaw != null && exactRaw == provenRaw &&
+        selectedPoolCode != "SAVED"
+    ) {
+        null
+    } else {
+        exactRaw
     }
 
     fun setExactPick(context: Context, raw: String?) {

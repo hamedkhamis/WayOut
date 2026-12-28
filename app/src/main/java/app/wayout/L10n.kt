@@ -430,6 +430,13 @@ object L10n {
     // ports, versions) ride through; technical digits and
     // Latin jargon keep their script inside the RTL line.
     private val PATTERNS: MutableList<Pair<Regex, (MatchResult) -> String>> = mutableListOf(
+        Regex("""Serving without (.+)""") to { m ->
+            "بدون این‌ها وصل شد: " + m.groupValues[1]
+                .replace("LAN sharing", "اشتراک‌گذاری شبکهٔ محلی")
+                .replace("manual bypass list", "فهرست دور زدن دستی")
+                .replace("manual geo entries", "ورودی‌های جغرافیایی دستی")
+                .replace("routing", "مسیریابی")
+        },
         Regex("""Invalid lines: (.+) and (\d+) more""") to { m ->
             "خط‌های نامعتبر: ${m.groupValues[1]} و ${faNum(m.groupValues[2])} تای دیگر"
         },
@@ -533,6 +540,13 @@ object L10n {
     // Chinese dynamic sentences: counts take 个, no plural
     // machinery, values ride through in Latin digits.
     private val PATTERNS_ZH: MutableList<Pair<Regex, (MatchResult) -> String>> = mutableListOf(
+        Regex("""Serving without (.+)""") to { m ->
+            "已连接，但缺少：" + m.groupValues[1]
+                .replace("LAN sharing", "局域网共享")
+                .replace("manual bypass list", "手动绕过列表")
+                .replace("manual geo entries", "手动地理条目")
+                .replace("routing", "路由")
+        },
         Regex("""Invalid lines: (.+) and (\d+) more""") to { m ->
             "无效行：${m.groupValues[1]}，还有 ${m.groupValues[2]} 行"
         },
@@ -660,6 +674,13 @@ object L10n {
     // Russian dynamic sentences, rebuilt in Russian word
     // order with real plural agreement on every count.
     private val PATTERNS_RU: MutableList<Pair<Regex, (MatchResult) -> String>> = mutableListOf(
+        Regex("""Serving without (.+)""") to { m ->
+            "Подключено без: " + m.groupValues[1]
+                .replace("LAN sharing", "раздачи в локальной сети")
+                .replace("manual bypass list", "ручного списка обхода")
+                .replace("manual geo entries", "ручных гео-записей")
+                .replace("routing", "маршрутизации")
+        },
         Regex("""Invalid lines: (.+) and (\d+) more""") to { m ->
             "Неверные строки: ${m.groupValues[1]} и ещё ${m.groupValues[2]}"
         },
@@ -870,6 +891,21 @@ object L10n {
         "WireGuard" to "WireGuard",
         "Show WARP only options" to "نمایش گزینه‌های فقط WARP",
         "Hide WARP only options" to "پنهان کردن گزینه‌های فقط WARP",
+        "Ping" to "پینگ",
+        "Ping. Tap to measure." to "پینگ. برای سنجش بزنید.",
+        "Measuring…" to "در حال سنجش…",
+        "No reply" to "جواب نداد",
+        "Done" to "تمام شد",
+        "Already on WARP, staying" to "از قبل روی WARP است، همین‌جا می‌ماند",
+        "Switching to WARP" to "در حال رفتن به WARP",
+        "WARP connected" to "WARP وصل شد",
+        "WARP exit proven" to "خروجی WARP ثابت شد",
+        "No list, staying on WARP" to "فهرستی نیست، روی WARP می‌ماند",
+        "Switch failed, staying on WARP" to "جابه‌جایی نشد، روی WARP می‌ماند",
+        "No answering config, staying on WARP" to "کانفیگی جواب نداد، روی WARP می‌ماند",
+        "WARP only, no next exit" to "فقط WARP است، خروجی بعدی ندارد",
+        "Local network proxy credentials not usable, sharing refused" to
+            "نام کاربری و رمز پروکسی شبکهٔ محلی قابل استفاده نیست، اشتراک‌گذاری انجام نشد",
         "🌐 Automatic" to "🌐 خودکار",
         "Automatic" to "خودکار",
         "Automatic · checked first" to "خودکار · اول بررسی می‌شود",
@@ -1474,6 +1510,21 @@ object L10n {
         "WireGuard" to "WireGuard",
         "Show WARP only options" to "显示仅 WARP 选项",
         "Hide WARP only options" to "隐藏仅 WARP 选项",
+        "Ping" to "延迟",
+        "Ping. Tap to measure." to "延迟。点按测量。",
+        "Measuring…" to "测量中…",
+        "No reply" to "无响应",
+        "Done" to "完成",
+        "Already on WARP, staying" to "已在 WARP 上，保持不变",
+        "Switching to WARP" to "正在切换到 WARP",
+        "WARP connected" to "WARP 已连接",
+        "WARP exit proven" to "WARP 出口已验证",
+        "No list, staying on WARP" to "没有列表，保持 WARP",
+        "Switch failed, staying on WARP" to "切换失败，保持 WARP",
+        "No answering config, staying on WARP" to "没有配置响应，保持 WARP",
+        "WARP only, no next exit" to "仅 WARP，没有下一个出口",
+        "Local network proxy credentials not usable, sharing refused" to
+            "局域网代理凭据不可用，已拒绝共享",
         "🌐 Automatic" to "🌐 自动",
         "Automatic" to "自动",
         "Automatic · checked first" to "自动 · 先检测",
@@ -2014,6 +2065,21 @@ object L10n {
         "WireGuard" to "WireGuard",
         "Show WARP only options" to "Показать параметры «Только WARP»",
         "Hide WARP only options" to "Скрыть параметры «Только WARP»",
+        "Ping" to "Пинг",
+        "Ping. Tap to measure." to "Пинг. Нажмите, чтобы измерить.",
+        "Measuring…" to "Измерение…",
+        "No reply" to "Нет ответа",
+        "Done" to "Готово",
+        "Already on WARP, staying" to "Уже на WARP, остаёмся",
+        "Switching to WARP" to "Переход на WARP",
+        "WARP connected" to "WARP подключён",
+        "WARP exit proven" to "Выход WARP подтверждён",
+        "No list, staying on WARP" to "Списка нет, остаёмся на WARP",
+        "Switch failed, staying on WARP" to "Переход не удался, остаёмся на WARP",
+        "No answering config, staying on WARP" to "Ни один конфиг не ответил, остаёмся на WARP",
+        "WARP only, no next exit" to "Только WARP, следующего выхода нет",
+        "Local network proxy credentials not usable, sharing refused" to
+            "Учётные данные прокси локальной сети непригодны, в раздаче отказано",
         "🌐 Automatic" to "🌐 Автоматически",
         "Automatic" to "Автоматически",
         "Automatic · checked first" to "Автоматически · сначала проверяются",

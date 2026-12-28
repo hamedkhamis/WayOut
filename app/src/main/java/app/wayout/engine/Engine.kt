@@ -117,6 +117,84 @@ object Engine {
     var pingMs: Long = -1
         private set
 
+    // One manual ping at a time, user order 2026-12-28:
+    // the status card ping chip measures on tap.
+    private val manualPingRunning = AtomicInteger(0)
+
+    /**
+     * Manual ping from the status card chip: the same
+     * PattNG real delay road the watcher heartbeat rides
+     * (CoreManager.measureServingDelay through the serving
+     * outbound, behind the live Aether session), run only
+     * because the user tapped, never on a timer. It takes
+     * one global probe permit like the watcher ping, binds
+     * to epoch, serving config, controller and network, and
+     * a result whose ground moved is dropped. A reply
+     * publishes pingMs so the chip tweens to it; silence
+     * condemns nobody, because a manual measure is a
+     * question, not a verdict: watcher suspicion, stall
+     * incidents and switching stay the watcher's alone.
+     * Returns false at once when not connected or a manual
+     * ping already stands; onDone receives the delay, or
+     * -1 for no reply, on the measure thread.
+     */
+    fun manualPing(onDone: (Long) -> Unit): Boolean {
+        if (phase != Phase.CONNECTED) return false
+        if (!manualPingRunning.compareAndSet(0, 1)) return false
+        thread(name = "wayout-manual-ping", isDaemon = true) {
+            var delay = -1L
+            try {
+                if (networkDown || !tryProbePermits(1, "manual ping")) {
+                    LivingLog.log("NET", "manual ping refused, gate busy or network down")
+                } else {
+                    val pingEpoch = ownershipEpoch.get()
+                    val pingRaw = activeCandidate?.raw
+                    val pingController = CoreManager.controllerSeq()
+                    val pingNetworkKey = AetherSupervisor.networkKey
+                    delay = try {
+                        CoreManager.measureServingDelay()
+                    } catch (e: Throwable) {
+                        LivingLog.log(
+                            "NET", "manual ping measure threw, counted no reply",
+                            mapOf(
+                                "error" to LivingLog.redact(
+                                    (e.message ?: e.javaClass.simpleName).take(512),
+                                ),
+                            ),
+                        )
+                        -1L
+                    } finally {
+                        releaseProbePermits(1, "manual ping")
+                    }
+                    if (pingEpoch != ownershipEpoch.get() ||
+                        pingRaw != activeCandidate?.raw ||
+                        pingController != CoreManager.controllerSeq() ||
+                        pingNetworkKey != AetherSupervisor.networkKey ||
+                        networkDown || phase != Phase.CONNECTED
+                    ) {
+                        LivingLog.log(
+                            "NET", "manual ping result dropped, ground moved during measure",
+                            mapOf("delayMs" to delay.toString()),
+                        )
+                        delay = -1L
+                    } else if (delay >= 0) {
+                        pingMs = delay
+                        LivingLog.log(
+                            "NET", "manual ping reply",
+                            mapOf("delayMs" to delay.toString()),
+                        )
+                    } else {
+                        LivingLog.log("NET", "manual ping no reply")
+                    }
+                }
+            } finally {
+                manualPingRunning.set(0)
+                onDone(delay)
+            }
+        }
+        return true
+    }
+
     @Volatile
     var trafficDownRate: String = ""
 
@@ -3138,6 +3216,26 @@ object Engine {
      */
     private fun validateSelectionForConnect(context: Context) {
         val stored = selectedCountryCode ?: return
+        if (stored == SAVED_CODE) {
+            // A standing exact Saved selection whose star is
+            // gone (removed while the process was dead, or a
+            // torn store) clears to Automatic by name. It
+            // never silently reverts to the whole Saved pool
+            // and chooses another saved exit at random, and
+            // the stale raw is never served.
+            val exact = SavedExits.exactPick(context)
+            if (exact != null && !SavedExits.isStarred(context, exact)) {
+                LivingLog.log(
+                    "POOL",
+                    "exact saved selection gone at connect, cleared to automatic",
+                )
+                narrate("Config not found", StepKind.POOL, StepTone.WARN)
+                clearSavedExactSelectionToAutomatic(
+                    context, "exact saved exit gone at connect",
+                )
+            }
+            return
+        }
         val subId = subIdOf(stored)
         val oneId = oneIdOf(stored)
         if (subId == null && oneId == null) return
@@ -3268,10 +3366,18 @@ object Engine {
         ) {
             return null
         }
+        val wasExactSavedSelection =
+            selectedCountryCode == SAVED_CODE &&
+                SavedExits.exactPick(context) == candidate.raw
         val starred = SavedExits.toggleStar(
             context,
             SavedExits.Saved(candidate.raw, candidate.name, ip, country),
         )
+        if (!starred && wasExactSavedSelection) {
+            clearSavedExactSelectionToAutomatic(
+                context, "exact saved exit unstarred",
+            )
+        }
         onFavoritesChanged()
         narrate(if (starred) "Exit saved" else "Exit removed from saved", StepKind.POOL)
         return starred
@@ -3606,35 +3712,85 @@ object Engine {
     }
 
     /**
-     * Exact pick consumption, only on exit proof: a pick that
-     * merely started serving, or whose proof has not landed,
-     * is not consumed, so a failed proof never silently spends
-     * the user's exact order. The proof retry and the serving
+     * Exact pick proof verdict, only on exit proof: a pick
+     * that merely started serving, or whose proof has not
+     * landed, is never spent, so a failed proof never
+     * silently spends the user's exact order. A Saved exact
+     * row is the standing selection and proof keeps it for
+     * the next connection and the next process; a single or
+     * contained subscription pick keeps its one-shot road
+     * and is consumed here. The proof retry and the serving
      * proof both land here.
      */
     private fun consumeExactPickOnProof(context: Context, raw: String?) {
-        if (raw != null && SavedExits.exactPick(context) == raw) {
+        val exact = SavedExits.exactPick(context)
+        val after = SavedExits.exactPickAfterProof(
+            selectedCountryCode, exact, raw,
+        )
+        if (exact != null && after == null) {
             SavedExits.setExactPick(context, null)
             LivingLog.log("POOL", "exact pick consumed on exit proof")
         }
     }
 
     /**
-     * Exact starred pick from the Saved exits list. Off: stored
-     * for next connect, sole checked candidate then, consumed
-     * on serve, never a pin (watcher stays free). Live: switch
+     * The standing Saved exact config was removed or
+     * unstarred. Selection clears to Automatic for the next
+     * connection instead of silently reverting to the whole
+     * Saved pool and choosing another saved config at
+     * random. A live serving exit is not switched by the
+     * removal itself; spares from the old Saved selection
+     * drop, and the country surface shows Automatic at once.
+     */
+    fun clearSavedExactSelectionToAutomatic(
+        context: Context,
+        reason: String,
+    ) {
+        appContext = context.applicationContext
+        if (selectedCountryCode != SAVED_CODE) return
+        selectionGen.incrementAndGet()
+        selectedCountryCode = null
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_COUNTRY, null).apply()
+        SavedExits.setExactPick(context, null)
+        clearSpares(reason)
+        LivingLog.log(
+            "POOL",
+            "exact saved selection removed, selection cleared to automatic",
+            mapOf("reason" to reason),
+        )
+        fireStateListener()
+    }
+
+    /**
+     * Exact starred pick from the Saved exits list, the
+     * standing selection: stored with the Saved pool code,
+     * sole checked candidate at every connect, never
+     * consumed by proven serve, never a pin (watcher and
+     * Next exit stay free inside a session, and the next
+     * connection still returns to this config). Live: switch
      * to that exact config, checked then exit-proven, staying
-     * on the current exit when it does not answer or prove.
-     * Pool becomes Saved exits either way. A standing pin on
-     * another exit is cleared: this pick is the newer order.
+     * on the current exit when it does not answer or prove,
+     * with the exact selection still standing for the next
+     * connection. Already serving it still records the
+     * selection before saying so. Tapping the Saved header
+     * is the pool choice and clears this pick in selectPool.
+     * A standing pin on another exit is cleared: this pick
+     * is the newer order. A row whose star was removed
+     * meanwhile is refused plainly, never served from a
+     * stale raw and never replaced by a random saved exit.
      */
     fun pickSavedExact(context: Context, raw: String) {
         appContext = context.applicationContext
-        if (activeCandidate?.raw == raw && servingPhase()) {
-            narrate("Already on this saved exit", StepKind.POOL)
+        if (!SavedExits.isStarred(context, raw)) {
+            LivingLog.log("POOL", "exact saved pick refused, not starred")
+            narrate("Config not found", StepKind.POOL, StepTone.WARN)
             return
         }
+        val alreadyServing =
+            activeCandidate?.raw == raw && servingPhase()
         val poolChanged = selectedCountryCode != SAVED_CODE
+        selectionGen.incrementAndGet()
         selectedCountryCode = SAVED_CODE
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_COUNTRY, SAVED_CODE).apply()
@@ -3648,6 +3804,10 @@ object Engine {
             "POOL", "exact saved exit picked",
             mapOf("phase" to phase.name, "live" to (phase != Phase.OFF && phase != Phase.FAILED).toString()),
         )
+        if (alreadyServing) {
+            narrate("Already on this saved exit", StepKind.POOL)
+            return
+        }
         if (phase == Phase.OFF || phase == Phase.FAILED) {
             narrate("Saved exit picked for next connection", StepKind.POOL)
             return

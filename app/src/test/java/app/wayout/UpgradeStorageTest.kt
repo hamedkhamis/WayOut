@@ -67,6 +67,52 @@ class UpgradeStorageTest {
     }
 
     @Test
+    fun savedExactSelectionSurvivesProofDisconnectAndReload() {
+        // Stored state as the two persisted seats hold it:
+        // country code SAVED in prefs, exactPick raw in
+        // saved_exits.json. Proof, disconnect and a process
+        // reload are modeled by re-reading only these stored
+        // values, never an in-memory selection object.
+        val stored = mutableMapOf(
+            "country" to "SAVED",
+            "exactPick" to "vless://exact",
+        )
+        stored["exactPick"] = SavedExits.exactPickAfterProof(
+            stored["country"], stored["exactPick"], "vless://exact",
+        ) ?: ""
+        // Disconnect writes neither seat. Reload:
+        val reloadedCountry = stored["country"]
+        val reloadedExact = stored["exactPick"]?.ifEmpty { null }
+        assertEquals("SAVED", reloadedCountry)
+        assertEquals("vless://exact", reloadedExact)
+        // A second proven connection keeps it again.
+        assertEquals(
+            "vless://exact",
+            SavedExits.exactPickAfterProof(
+                reloadedCountry, reloadedExact, "vless://exact",
+            ),
+        )
+        // Proof of another config never spends it.
+        assertEquals(
+            "vless://exact",
+            SavedExits.exactPickAfterProof(
+                "SAVED", "vless://exact", "vless://other",
+            ),
+        )
+        // One-shot roads keep their founded contract.
+        assertNull(
+            SavedExits.exactPickAfterProof(
+                "ONE:abc", "vless://exact", "vless://exact",
+            ),
+        )
+        assertNull(
+            SavedExits.exactPickAfterProof(
+                "SUB:abc", "vless://exact", "vless://exact",
+            ),
+        )
+    }
+
+    @Test
     fun corruptPendingSetNeverEvictsEarlierFile() {
         // Main backup fails, then backup backup fails: both
         // stay pending. A later landed copy clears only its

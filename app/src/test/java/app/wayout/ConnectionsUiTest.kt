@@ -237,12 +237,12 @@ class ConnectionsUiTest {
         assertTrue(main.contains("HapticFeedbackConstants.LONG_PRESS"))
         assertFalse(main.contains("wrapper.performHapticFeedback("))
         assertEquals(4, main.split("setOnClickListener {").size - 1)
-        // Exactly 72 haptic click sites stand: 69 after
+        // Exactly 73 haptic click sites stand: 69 after
         // the DNS feature removal, plus WARP only header,
-        // its chevron and its protocol rows. Exact, so a
-        // button losing its haptic or a new silent button
-        // fails here.
-        assertEquals(72, main.split("setHapticClickListener {").size - 1)
+        // its chevron and its protocol rows, plus the
+        // status card ping chip. Exact, so a button losing
+        // its haptic or a new silent button fails here.
+        assertEquals(73, main.split("setHapticClickListener {").size - 1)
         // Helper definition, click road, two switch roads
         // and the sheet handle tap road.
         assertEquals(5, main.split("playMainHaptic()").size - 1)

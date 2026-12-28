@@ -261,10 +261,25 @@ class VisualFixTest {
         assertTrue(main.contains("maxOf(bars[3], lastBarInsetsPx[3])"))
         assertTrue(helper.contains("textAlignment = View.TEXT_ALIGNMENT_VIEW_START"))
         assertTrue(helper.contains("gravity = Gravity.START"))
-        // Language, theme, accent, mode and routing
-        // source: five call sites beside the definition.
-        // The DNS dropdown rows are gone with the feature.
-        assertTrue(main.split("selectorLabel(").size == 7)
+        // Language, theme, accent, mode, routing source
+        // and the WARP preferred protocol row: six call
+        // sites beside the definition. The DNS dropdown
+        // rows are gone with the feature. The protocol
+        // row joined 2026-12-28 after its Latin labels
+        // hugged the left edge in Persian.
+        assertTrue(main.split("selectorLabel(").size == 8)
+        // The status entry rectangle follows the app
+        // direction like every step row: no LTR layout
+        // pin on its row, icon at the logical start.
+        val entryRow = main.substringAfter("private fun buildHistoryEntryRow(")
+            .substringBefore("private fun renderHistoryEntryLine(")
+        assertFalse(entryRow.contains("LAYOUT_DIRECTION_LTR"))
+        // No platform window animation beside the manual
+        // sheet and panel motion: both dialog sessions
+        // disable it, or opening and closing show the
+        // sheet twice overlapping (device video
+        // 2026-12-28).
+        assertTrue(main.split("setWindowAnimations(0)").size == 3)
         // No bottom dam (user order 2026-12-25, remove
         // it completely): gesture insets never fold into
         // layout padding, the navigation bar is
@@ -465,6 +480,37 @@ class VisualFixTest {
         assertFalse(l10n.contains("В остальных местах по умолчанию"))
         assertTrue(l10n.contains("approximate location, so the exit country"))
         assertFalse(l10n.contains("whatever WARP assigns"))
+    }
+
+    @Test
+    fun pingStandsInOwnClickableChipAndMeasuresOnTap() {
+        val main = source("MainActivity.kt")
+        val engine = source("engine/Engine.kt")
+        val l10n = source("L10n.kt")
+        // Own chip at the logical end of line 2, clickable
+        // with the main haptic, measuring through Engine.
+        assertTrue(main.contains("private lateinit var pingChip: TextView"))
+        assertTrue(main.contains("Engine.manualPing { delay ->"))
+        assertTrue(main.contains("private fun renderPingChip()"))
+        // Line 2 is the IP alone; the latency never rides
+        // its text again.
+        assertFalse(main.contains("\"\$exitIp \u00b7 \$pingShown ms\""))
+        assertFalse(main.contains("\"\$pingSnapshot ms\""))
+        // Manual ping rides the watcher measure road, one
+        // at a time, connected only, silence condemns
+        // nobody.
+        assertTrue(engine.contains("fun manualPing(onDone: (Long) -> Unit): Boolean"))
+        assertTrue(engine.contains("CoreManager.measureServingDelay()"))
+        assertTrue(engine.contains("manual ping result dropped, ground moved during measure"))
+        // Chip and WARP narration strings stand in every
+        // language table (parity itself is L10nAuditTest).
+        for (key in listOf(
+            "\"Ping\"", "\"Measuring\u2026\"", "\"No reply\"",
+            "\"WARP connected\"", "\"WARP exit proven\"",
+            "\"Switching to WARP\"", "\"Already on WARP, staying\"",
+        )) {
+            assertTrue(key, l10n.split(key).size - 1 >= 3)
+        }
     }
 
     @Test
