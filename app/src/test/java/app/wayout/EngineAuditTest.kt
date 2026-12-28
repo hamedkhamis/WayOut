@@ -202,4 +202,42 @@ class EngineAuditTest {
             ),
         )
     }
+
+    @Test
+    fun logAuditRecoveryAndLogFieldsStand() {
+        val engine = source("Engine.kt")
+        // Bulk TUN floor: trickle is not flowing.
+        assertTrue(engine.contains("lastBulkCounterRxMs"))
+        assertTrue(engine.contains("rx - bulkRxBaselineBytes >= CORE_FLOW_MIN_BYTES"))
+        // Stale fill no longer stops or refunds.
+        assertFalse(
+            engine.contains(
+                "setOf(\"gate-busy\", \"outside-unknown\", \"condemned-peer\", \"stale-fill-evidence\")",
+            ),
+        )
+        assertTrue(engine.contains("deferRefundsIncidentVerdict("))
+        // Escalation owed plain, gateway never forgotten.
+        assertTrue(engine.contains("maybeEscalateEntryRestart(evidence, outcome)"))
+        assertTrue(engine.contains("entryRestartForgetGateway.set(false)"))
+        assertTrue(engine.contains("exit exhaustion entry escalation judged"))
+        // Trace legs and build identity in log, no destination.
+        assertTrue(engine.contains("fetchTraceLegs("))
+        assertTrue(engine.contains("\"traceLegs\" to trace.legs"))
+        assertTrue(engine.contains("\"supportedAbis\""))
+        val core = source("CoreManager.kt")
+        assertTrue(core.contains("hostClass"))
+        assertTrue(core.contains("unconfirmedStopRetries"))
+        assertTrue(core.contains("lastConfigShapeLog"))
+        assertTrue(engine.contains("lastLanPostureLog"))
+        assertTrue(engine.contains("removedFromSpares"))
+        // Handover claim coalescing stands whole.
+        assertTrue(engine.contains("handover schedule superseded, coalesced"))
+        assertTrue(engine.contains("!recoveringEntry.get()"))
+        assertTrue(engine.contains("reloading.compareAndSet(false, true)"))
+        assertTrue(engine.contains("watcherThread !== Thread.currentThread()"))
+        assertTrue(engine.contains("wake recheck coalesced into pending handover"))
+        assertTrue(core.contains("\"elapsedMs\""))
+        assertTrue(engine.contains("hev counters frozen while totals move, ping-only judging, no switch"))
+        assertTrue(engine.contains("if (restored) publishEstablishedEntry(gen, force = true)"))
+    }
 }

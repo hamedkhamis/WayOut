@@ -325,8 +325,9 @@ object Engine {
     /**
      * Gaming mode standing state for the country sheet:
      * the last measured WARP UDP quality, whether an
-     * Optimize tournament stands, and its plain status
-     * sentence. Quality is measured WARP UDP quality only.
+     * automatic alternate search stands, and its plain
+     * status sentence. Quality is measured WARP UDP
+     * quality only.
      */
     data class GamingQualitySnapshot(
         val carrierLabel: String,
@@ -339,30 +340,28 @@ object Engine {
         private set
 
     @Volatile
-    var gamingOptimizing: Boolean = false
+    var gamingSearching: Boolean = false
         private set
 
     @Volatile
-    var gamingOptimizeStatus: String = ""
+    var gamingSearchStatus: String = ""
         private set
 
     private val gamingMeasureClaim = AtomicInteger(0)
-    private val gamingOptimizeClaim = AtomicInteger(0)
-    private val gamingOptimizeCancel =
-        java.util.concurrent.atomic.AtomicBoolean(false)
-    private val gamingOptimizePending =
+    private val gamingSearchClaim = AtomicInteger(0)
+    private val gamingSearchCancel =
         java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
-    private var gamingOptimizeThread: Thread? = null
+    private var gamingSearchThread: Thread? = null
     @Volatile
     private var gamingMeasuredGen: Int = 0
     private val gamingScoreLock = Any()
 
     /**
      * Effective per-app mode of the standing TUN, published
-     * by the service at raise: "off", "bypass", "general"
-     * or "gaming-whole-phone". GPS reads the standing TUN,
-     * never a staged preference beside it.
+     * by the service at raise: "off", "bypass" or "general".
+     * GPS reads the standing TUN, never a staged preference
+     * beside it. Gaming never changes this shape.
      */
     @Volatile
     var tunSplitMode: String? = null
@@ -1036,6 +1035,48 @@ object Engine {
     private var incidentBudget: ScanBudget? = null
 
     /**
+     * Exit-exhaustion escalation state for this incident:
+     * core download baseline and entry spawn at the first
+     * trace failure or verdict, consecutive trace failures,
+     * and whether the one plain entry restart already ran.
+     * Trickle TUN movement and a small entry witness must
+     * not protect a half-dead entry forever (device log
+     * 2026-12-28); bulk received download still does.
+     * Reset with the stall incident, on landed proof and
+     * on ground or session change.
+     */
+    @Volatile
+    private var incidentCoreDownBaselineBytes = -1L
+    @Volatile
+    private var incidentBaselineSpawnGen = -1
+    @Volatile
+    private var incidentTraceFailures = 0
+    @Volatile
+    private var entryEscalatedInIncident = false
+
+    private fun resetEntryEscalationIncident() {
+        incidentCoreDownBaselineBytes = -1L
+        incidentBaselineSpawnGen = -1
+        incidentTraceFailures = 0
+        entryEscalatedInIncident = false
+    }
+
+    private fun noteIncidentBaseline() {
+        if (incidentCoreDownBaselineBytes < 0L) {
+            incidentCoreDownBaselineBytes = trafficDownTotalBytes
+            incidentBaselineSpawnGen = entrySpawnGen.get()
+        }
+    }
+
+    private fun incidentCoreDownDeltaBytes(): Long =
+        if (incidentCoreDownBaselineBytes < 0L) {
+            Long.MAX_VALUE
+        } else {
+            (trafficDownTotalBytes - incidentCoreDownBaselineBytes)
+                .coerceAtLeast(0L)
+        }
+
+    /**
      * Ghost-entry avoidance for this incident
      * (GhostEntryGuard): combinations that greeted then
      * carried no data, condemned monotonically so the escape
@@ -1343,6 +1384,7 @@ object Engine {
     private fun resetIncident(preserveGhost: Boolean = false) {
         incidentVerdicts = 0
         incidentBudget = null
+        resetEntryEscalationIncident()
         synchronized(ghostIncidentLock) {
             ghostIncident = if (preserveGhost) {
                 ghostIncident.afterOutsideWait()
@@ -1371,6 +1413,7 @@ object Engine {
     private fun resetStallIncident() {
         incidentVerdicts = 0
         incidentBudget = null
+        resetEntryEscalationIncident()
         checkGhostRxProof()
     }
 
@@ -2618,6 +2661,57 @@ object Engine {
 
     private val historyLock = Any()
     private val history = ArrayDeque<NarrationStep>()
+    private val endpointHistory =
+        ArrayDeque<EntryEndpointHistoryPolicy.Record>()
+
+    /**
+     * Established entry endpoint rectangles for this
+     * session, chronological, latest last and current.
+     * Published only on proven standing entry, never at
+     * connecting start. Memory only, same cap as the
+     * narration history, cleared with it at prepare.
+     */
+    val entryEndpointHistory: List<EntryEndpointHistoryPolicy.Record>
+        get() = synchronized(historyLock) { ArrayList(endpointHistory) }
+
+    /**
+     * Publishes one endpoint rectangle for the entry
+     * carrying traffic now. Callers are proof points
+     * only: connected on exit proof or watcher reply,
+     * WARP and chained serve proof, proof retry landing,
+     * gaming winner and restore. During a gaming
+     * automatic search candidate entries stand briefly
+     * to be measured; they publish nothing unless the
+     * caller forces it for the winner or restored road,
+     * so a poor or failed candidate never gets a
+     * rectangle and the winner appends its own.
+     */
+    private fun publishEstablishedEntry(gen: Int, force: Boolean = false) {
+        if (!sessionAlive(gen) || phase != Phase.CONNECTED) return
+        if (gamingSearching && !force) return
+        val text = entryStatusText() ?: return
+        val record = EntryEndpointHistoryPolicy.Record(
+            entryGeneration = entrySpawnGen.get(),
+            text = text,
+            atMs = System.currentTimeMillis(),
+        )
+        synchronized(historyLock) {
+            val next = EntryEndpointHistoryPolicy.append(
+                ArrayList(endpointHistory), record, HISTORY_CAP,
+            )
+            if (next.size == endpointHistory.size &&
+                next.lastOrNull() == endpointHistory.lastOrNull()
+            ) {
+                return
+            }
+            endpointHistory.clear()
+            endpointHistory.addAll(next)
+        }
+        LivingLog.log(
+            "CHAIN", "established entry endpoint published",
+            mapOf("entry" to text),
+        )
+    }
 
     val narrationHistory: List<NarrationStep>
         get() = synchronized(historyLock) { ArrayList(history) }
@@ -2631,7 +2725,10 @@ object Engine {
     }
 
     private fun clearHistory() {
-        synchronized(historyLock) { history.clear() }
+        synchronized(historyLock) {
+            history.clear()
+            endpointHistory.clear()
+        }
     }
 
     private val narrationGen = AtomicInteger(0)
@@ -3186,6 +3283,7 @@ object Engine {
         connectedSinceMs = System.currentTimeMillis()
         countSuccessfulConnection(gen)
         setPhase(Phase.CONNECTED, "Connected")
+        publishEstablishedEntry(gen)
         scoreCleanness(gen, exitIp)
         scheduleGamingMeasure()
         logSpareReadiness("connected on exit proof")
@@ -3206,6 +3304,7 @@ object Engine {
         LivingLog.log("CHAIN", "connected on watcher real delay reply, exit ip proof still retrying")
         countSuccessfulConnection(gen)
         setPhase(Phase.CONNECTED, "Connected")
+        publishEstablishedEntry(gen)
         logSpareReadiness("connected on watcher reply")
     }
 
@@ -3398,19 +3497,19 @@ object Engine {
     // ------------------------------------------------------------- gaming mode
     // WARP-only gaming (user orders 2026-12-28): no game
     // identification, catalog, launcher offer or app
-    // picker. Whole phone scope, background silence, fast
+    // picker. Saved split tunneling applies exactly,
+    // background silence, fast
     // connect on the preferred or learned road, sequential
-    // STUN quality, explicit Optimize tournament, and the
-    // standing watcher/ghost escape as survival authority.
+    // STUN quality, automatic alternate search only when
+    // the standing road measures poor or unknown (user
+    // rulings 2026-12-28: no separate button),
+    // and the standing watcher/ghost escape as survival
+    // authority.
 
     /** True only while gaming stands under WARP-only selection. */
     fun gamingMode(context: Context): Boolean =
         isWarpOnly() && context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .safeBoolean(KEY_GAMING_MODE, false)
-
-    /** Whole-phone TUN scope for the next TUN raise. */
-    fun gamingWholePhone(context: Context): Boolean =
-        GamingPolicy.wholePhone(gamingMode(context), isWarpOnly())
 
     /**
      * Background silence while a gaming WARP session
@@ -3428,11 +3527,11 @@ object Engine {
     /**
      * Gaming switch meaning, one everywhere: on selects
      * WARP-only with gaming standing; off keeps WARP-only
-     * selected and ends gaming. A standing TUN keeps its
-     * per-app shape until the next connection, the founded
-     * settings road, and the narration says so plainly
-     * when the saved split policy differs from whole
-     * phone. Background work resumes at once on off.
+     * selected and ends gaming. Neither touches the TUN
+     * per-app shape: the saved split policy applies in
+     * gaming exactly as in normal WARP-only (user
+     * correction 2026-12-28). Background work resumes
+     * at once on off.
      */
     fun setGamingMode(context: Context, enabled: Boolean) {
         appContext = context.applicationContext
@@ -3443,33 +3542,15 @@ object Engine {
             if (!isWarpOnly()) {
                 selectPool(context, WARP_CODE)
             }
-            if (tunUp && perAppEnabled(context) &&
-                tunSplitMode != "gaming-whole-phone"
-            ) {
-                narrate(
-                    "Gaming mode on, whole phone applies on next connection",
-                    StepKind.POOL,
-                )
-            } else {
-                narrate("Gaming mode on", StepKind.POOL)
-            }
+            narrate("Gaming mode on", StepKind.POOL)
             scheduleGamingMeasure()
         } else {
-            cancelGamingOptimize()
+            cancelGamingSearch()
             gamingQuality = null
-            gamingOptimizeStatus = ""
+            gamingSearchStatus = ""
             prefs.edit().putBoolean(KEY_GAMING_MODE, false).apply()
             LivingLog.log("APP", "gaming mode off")
-            if (tunUp && perAppEnabled(context) &&
-                tunSplitMode == "gaming-whole-phone"
-            ) {
-                narrate(
-                    "Gaming mode off, split tunneling returns on next connection",
-                    StepKind.POOL,
-                )
-            } else {
-                narrate("Gaming mode off", StepKind.POOL)
-            }
+            narrate("Gaming mode off", StepKind.POOL)
             resumeBackgroundAfterGaming()
         }
         fireStateListener()
@@ -3486,9 +3567,9 @@ object Engine {
     ) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.safeBoolean(KEY_GAMING_MODE, false)) return
-        cancelGamingOptimize()
+        cancelGamingSearch()
         gamingQuality = null
-        gamingOptimizeStatus = ""
+        gamingSearchStatus = ""
         prefs.edit().putBoolean(KEY_GAMING_MODE, false).apply()
         LivingLog.log(
             "APP", "gaming mode off by selection",
@@ -3640,7 +3721,7 @@ object Engine {
                 network == AetherSupervisor.networkKey &&
                 gamingRoadIdentity() == road &&
                 gamingMode(context) && warpServingActive &&
-                !networkDown && !gamingOptimizeCancel.get()
+                !networkDown && !gamingSearchCancel.get()
         var control: Socket? = null
         var udp: DatagramSocket? = null
         try {
@@ -3750,6 +3831,31 @@ object Engine {
                 releaseProbePermits(1, "gaming stun")
             }
         } catch (e: Throwable) {
+            if (bound()) {
+                val unknown = GamingPolicy.Quality(
+                    GamingPolicy.REQUESTS, 0, -1L, -1L, -1L,
+                )
+                val now = System.currentTimeMillis()
+                gamingQuality = GamingQualitySnapshot(
+                    carrierLabel(road.carrier), unknown, now,
+                )
+                if (network != null) {
+                    recordGamingScore(
+                        context,
+                        GamingPolicy.Score(network, road, unknown, now),
+                    )
+                }
+                fireStateListener()
+                LivingLog.log(
+                    "NET", "gaming stun measure failed, counted unknown",
+                    mapOf(
+                        "error" to LivingLog.redact(
+                            (e.message ?: e.javaClass.simpleName).take(512),
+                        ),
+                    ),
+                )
+                return unknown
+            }
             LivingLog.log(
                 "NET", "gaming stun measure failed, counted unknown",
                 mapOf(
@@ -3855,18 +3961,16 @@ object Engine {
     /**
      * Measure once per gaming session after proof, never
      * on a timer and never beside a match on repeat. A
-     * pending Optimize takes the road instead.
+     * good or fair road is kept with no further work. A
+     * poor or unknown road starts the automatic alternate
+     * search at once; there is no separate button and no
+     * pending state (user rulings 2026-12-28).
      */
     private fun scheduleGamingMeasure() {
         val context = appContext ?: return
         if (!gamingMode(context) || !warpServingActive || !tunUp) return
         if (phase != Phase.CONNECTED) return
         val gen = sessionGen.get()
-        if (gamingOptimizePending.get()) {
-            gamingOptimizePending.set(false)
-            optimizeWarpRoad(context)
-            return
-        }
         if (gamingMeasuredGen == gen) return
         gamingMeasuredGen = gen
         thread(name = "wayout-gaming-measure", isDaemon = true) {
@@ -3875,222 +3979,289 @@ object Engine {
             } catch (e: InterruptedException) {
                 return@thread
             }
-            if (sessionAlive(gen) && phase == Phase.CONNECTED) {
-                measureGamingQuality(gen)
+            if (!sessionAlive(gen) || phase != Phase.CONNECTED) {
+                return@thread
+            }
+            val carrier = gamingRoadIdentity()?.carrier
+                ?: return@thread
+            val quality = measureGamingQuality(gen)
+                ?: return@thread
+            if (GamingPolicy.needsAlternate(quality) &&
+                sessionAlive(gen) && phase == Phase.CONNECTED &&
+                gamingMode(context) && warpServingActive && tunUp
+            ) {
+                startGamingAutomaticSearch(
+                    gen, context, carrier, quality,
+                )
             }
         }
     }
 
-    /** Cancel a standing or pending Optimize. */
-    fun cancelGamingOptimize() {
-        gamingOptimizePending.set(false)
-        if (gamingOptimizing) {
-            gamingOptimizeCancel.set(true)
-            gamingOptimizeThread?.interrupt()
-            gamingOptimizeStatus = "Optimize cancelled"
+    /** Cancel a standing automatic alternate search. */
+    fun cancelGamingSearch() {
+        if (gamingSearching) {
+            gamingSearchCancel.set(true)
+            gamingSearchThread?.interrupt()
+            gamingSearchStatus = ""
             fireStateListener()
         }
     }
 
     /**
-     * Explicit Optimize WARP road. Disconnected, chained
-     * or connecting: gaming and WARP-only select at once
-     * and the tournament stands pending for the moment
-     * WARP proves with TUN up, stated plainly. Connected
-     * WARP: the bounded sequential tournament runs now
-     * under the switching claim. It never falls into
-     * chained exit selection.
+     * Automatic alternate search, entered only from the
+     * connect-proof measure when the standing road
+     * measured poor or unknown. It runs under the
+     * switching claim, sequentially, and never falls into
+     * chained exit selection. When another switch already
+     * holds the claim, the measure mark is released so the
+     * next connected proof can measure and search again;
+     * nothing stands pending beside live traffic.
      */
-    fun optimizeWarpRoad(context: Context): Boolean {
-        appContext = context.applicationContext
-        if (gamingOptimizing) {
-            cancelGamingOptimize()
-            return true
-        }
-        if (!gamingMode(context)) {
-            setGamingMode(context, true)
-        }
-        if (!warpServingActive || !tunUp || !servingPhase() ||
-            networkDown || switching.get() || recoveringEntry.get() ||
-            reloading.get()
-        ) {
-            gamingOptimizePending.set(true)
-            gamingOptimizeStatus =
-                "Optimize will run after WARP connects"
-            narrate(gamingOptimizeStatus, StepKind.POOL)
-            fireStateListener()
-            return true
-        }
-        val gen = sessionGen.get()
-        if (!gamingOptimizeClaim.compareAndSet(0, 1)) return false
+    private fun startGamingAutomaticSearch(
+        gen: Int,
+        context: Context,
+        initialCarrier: String,
+        initialQuality: GamingPolicy.Quality,
+    ): Boolean {
+        if (!gamingSearchClaim.compareAndSet(0, 1)) return false
         if (!switching.compareAndSet(false, true)) {
-            gamingOptimizeClaim.set(0)
-            gamingOptimizePending.set(true)
-            gamingOptimizeStatus =
-                "Optimize will run after WARP connects"
-            fireStateListener()
-            return true
+            gamingSearchClaim.set(0)
+            gamingMeasuredGen = 0
+            LivingLog.log(
+                "NET",
+                "gaming automatic search yielded, switch in flight",
+            )
+            return false
         }
-        gamingOptimizeCancel.set(false)
-        gamingOptimizing = true
-        gamingOptimizeStatus = "Optimizing WARP road..."
-        narrate(gamingOptimizeStatus, StepKind.POOL)
-        val worker = thread(name = "wayout-gaming-optimize", isDaemon = true) {
+        gamingSearchCancel.set(false)
+        gamingSearching = true
+        // Honest phase at once: the standing road measured
+        // poor and candidates stand unproven until trace
+        // proof lands. Staying CONNECTED through a 24 s
+        // candidate start dressed an unproven road as
+        // connected in the 2026-12-28 log.
+        setPhase(Phase.PROVING, "Trying a better WARP road")
+        gamingSearchStatus =
+            "WARP road measures poor, trying a better road"
+        narrate(gamingSearchStatus, StepKind.POOL)
+        fireStateListener()
+        val worker = thread(
+            name = "wayout-gaming-search", isDaemon = true,
+        ) {
             try {
-                runGamingOptimize(gen, context.applicationContext)
+                runGamingAutomaticSearch(
+                    gen, context.applicationContext,
+                    initialCarrier, initialQuality,
+                )
             } catch (e: Throwable) {
                 LivingLog.log(
-                    "NET", "gaming optimize threw",
+                    "NET", "gaming automatic search threw",
                     mapOf(
                         "error" to LivingLog.redact(
-                            (e.message ?: e.javaClass.simpleName).take(512),
+                            (e.message ?: e.javaClass.simpleName)
+                                .take(512),
                         ),
                     ),
                 )
                 if (sessionAlive(gen)) {
-                    gamingOptimizeStatus =
-                        "Optimize failed, staying on WARP"
-                    narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+                    gamingSearchStatus =
+                        "Automatic WARP search failed, staying on WARP"
+                    narrate(
+                        gamingSearchStatus, StepKind.POOL,
+                        StepTone.WARN,
+                    )
                 }
             } finally {
-                gamingOptimizing = false
-                gamingOptimizeThread = null
-                gamingOptimizeClaim.set(0)
+                gamingSearching = false
+                gamingSearchThread = null
+                gamingSearchClaim.set(0)
                 if (gen == sessionGen.get()) switching.set(false)
-                if (sessionAlive(gen) && servingPhase() && !networkDown) {
-                    startWatcher(gen, "gaming optimize finished")
+                if (sessionAlive(gen) && servingPhase() &&
+                    !networkDown
+                ) {
+                    startWatcher(
+                        gen, "gaming automatic search finished",
+                    )
                 }
                 drainPendingSwitch(gen)
                 fireStateListener()
             }
         }
-        gamingOptimizeThread = worker
+        gamingSearchThread = worker
         return true
     }
 
     /**
-     * The tournament itself, caller holds the switching
-     * claim: standing road measured first, then each
-     * other carrier candidate-only with remembered
-     * gateways first inside the founded entry plan, forced
-     * family only where a route stands, scan only inside
-     * that plan when remembered roads die or ghost. The
+     * The search itself, caller holds the switching claim.
+     * The standing road already measured poor or unknown,
+     * so only alternates start, in automatic order without
+     * duplicates, candidate-only with remembered gateways
+     * first inside the founded entry plan, forced family
+     * only where a route stands, scan only inside that
+     * plan when remembered roads die or ghost. The first
+     * good or fair alternate stops the search; when none
+     * keeps, the least-bad measured road stands. The
      * winner re-proves by trace and STUN; failure restores
-     * the previous road where possible.
+     * the previous road where possible. The user's
+     * preferred protocol is never rewritten here: the
+     * winner is learned per network through its score.
      */
-    private fun runGamingOptimize(gen: Int, context: Context) {
+    private fun runGamingAutomaticSearch(
+        gen: Int,
+        context: Context,
+        initialCarrier: String,
+        initialQuality: GamingPolicy.Quality,
+    ) {
         val networkAtStart = AetherSupervisor.networkKey
-        val previousCarrier = AetherSupervisor.runningCarrier?.type
+        val explicitPreferred = preferredCarrier(context)?.type
         val scores = gamingScores(context)
-        val order = GamingPolicy.optimizeOrder(
-            standingCarrier = previousCarrier,
-            preferredCarrier = preferredCarrier(context)?.type,
+        val order = GamingPolicy.automaticOrder(
+            standingCarrier = initialCarrier,
+            preferredCarrier = explicitPreferred,
             learnedCarrier = GamingPolicy.learnedWinnerCarrier(
                 scores, networkAtStart, System.currentTimeMillis(),
             ),
         )
         LivingLog.log(
-            "NET", "gaming optimize tournament",
+            "NET", "gaming automatic search",
             mapOf(
                 "order" to order.joinToString(","),
-                "previous" to (previousCarrier ?: "none"),
+                "previous" to initialCarrier,
+                "initialWord" to
+                    initialQuality.word.name.lowercase(),
             ),
         )
-        val results = LinkedHashMap<String, GamingPolicy.Quality>()
+        val results = ArrayList<Pair<String, GamingPolicy.Quality>>()
+        results.add(initialCarrier to initialQuality)
         var aborted = false
         for (carrierType in order) {
-            if (gamingOptimizeCancel.get() || !sessionAlive(gen) ||
+            if (carrierType == initialCarrier) continue
+            if (gamingSearchCancel.get() || !sessionAlive(gen) ||
                 !gamingMode(context) || networkDown ||
                 AetherSupervisor.networkKey != networkAtStart
             ) {
                 aborted = true
                 break
             }
-            gamingOptimizeStatus =
-                "Optimizing WARP road: ${carrierLabel(carrierType)}"
+            // Candidate bound from the founded contracts:
+            // 75 s entry start plus 12 s trace proof.
+            gamingSearchStatus =
+                "Trying a better WARP road: ${carrierLabel(carrierType)}, " +
+                    "proof within 87 seconds"
+            setPhase(Phase.PROVING, "Trying a better WARP road")
             fireStateListener()
-            val standing = AetherSupervisor.runningCarrier?.type ==
-                carrierType && warpServingActive && exitIp.isNotEmpty()
-            if (!standing) {
-                val carrier = carrierOf(carrierType) ?: continue
-                val served = withRebuildLock("rebuild") {
-                    if (!sessionAlive(gen) || networkDown) {
-                        return@withRebuildLock false
-                    }
-                    noteNetworkKey(context)
-                    if (AetherSupervisor.networkKey != networkAtStart) {
-                        return@withRebuildLock false
-                    }
-                    if (!startEntryOwned(
-                            gen, context, "gaming optimize entry",
-                            carrierOverride = carrier,
-                            candidateOnly = true,
-                            totalBudgetMs = GAMING_OPTIMIZE_START_BUDGET_MS,
-                        )
-                    ) {
-                        return@withRebuildLock false
-                    }
-                    if (!sessionAlive(gen)) return@withRebuildLock false
-                    serveWarpLocked(
-                        gen, "Optimizing WARP road", StepTone.NEUTRAL,
-                        requireProof = true,
-                    ) && exitIp.isNotEmpty()
+            val carrier = carrierOf(carrierType) ?: continue
+            val served = withRebuildLock("rebuild") {
+                if (!sessionAlive(gen) || networkDown) {
+                    return@withRebuildLock false
                 }
-                if (!served) {
-                    LivingLog.log(
-                        "NET", "gaming optimize candidate did not prove",
-                        mapOf("carrier" to carrierType),
+                noteNetworkKey(context)
+                if (AetherSupervisor.networkKey != networkAtStart) {
+                    return@withRebuildLock false
+                }
+                exitIp = ""
+                exitCountry = ""
+                if (!startEntryOwned(
+                        gen, context, "gaming automatic entry",
+                        carrierOverride = carrier,
+                        candidateOnly = true,
+                        totalBudgetMs = GAMING_SEARCH_START_BUDGET_MS,
                     )
-                    continue
+                ) {
+                    return@withRebuildLock false
                 }
+                if (!sessionAlive(gen)) return@withRebuildLock false
+                serveWarpLocked(
+                    gen, "Trying a better WARP road",
+                    StepTone.NEUTRAL,
+                    requireProof = true,
+                ) && exitIp.isNotEmpty()
+            }
+            if (!served) {
+                LivingLog.log(
+                    "NET",
+                    "gaming automatic candidate did not prove",
+                    mapOf("carrier" to carrierType),
+                )
+                if (gamingSearchCancel.get() ||
+                    AetherSupervisor.networkKey != networkAtStart
+                ) {
+                    aborted = true
+                    break
+                }
+                continue
             }
             val quality = measureGamingQuality(gen)
             if (quality != null) {
-                results[carrierType] = quality
-            } else if (gamingOptimizeCancel.get() ||
+                results.add(carrierType to quality)
+                // Early stop: a keeping alternate ends the
+                // search, so no further candidate starts
+                // beside live traffic for a few milliseconds.
+                if (quality.keepsRoad) break
+            } else if (gamingSearchCancel.get() ||
                 AetherSupervisor.networkKey != networkAtStart
             ) {
                 aborted = true
                 break
             }
         }
-        val winner = results.entries
-            .filter { it.value.replies > 0 }
-            .minWithOrNull { a, b ->
-                GamingPolicy.QUALITY_ORDER.compare(a.value, b.value)
-            }
+        val winner = GamingPolicy.automaticWinner(results)
         if (aborted || winner == null) {
             val restored = restoreGamingRoad(
-                gen, context, previousCarrier, networkAtStart,
+                gen, context, initialCarrier, networkAtStart,
             )
-            gamingOptimizeStatus = when {
-                gamingOptimizeCancel.get() && restored ->
-                    "Optimize cancelled, staying on WARP"
-                restored ->
-                    "Optimize found no better road, staying on WARP"
-                else -> "Optimize failed, staying on WARP"
+            if (restored) publishEstablishedEntry(gen, force = true)
+            gamingSearchStatus = if (restored) {
+                "No better WARP road found, staying on WARP"
+            } else {
+                "Automatic WARP search failed, staying on WARP"
+            }
+            if (sessionAlive(gen) && !gamingSearchCancel.get()) {
+                narrate(
+                    gamingSearchStatus, StepKind.POOL,
+                    StepTone.WARN,
+                )
+            }
+            return
+        }
+        if (winner.first == initialCarrier) {
+            // No alternate beat the standing road: restore
+            // it when a candidate stands in its place.
+            val restored = restoreGamingRoad(
+                gen, context, initialCarrier, networkAtStart,
+            )
+            if (restored) publishEstablishedEntry(gen, force = true)
+            gamingSearchStatus = if (restored) {
+                "No better WARP road found, staying on WARP"
+            } else {
+                "Automatic WARP search failed, staying on WARP"
             }
             if (sessionAlive(gen)) {
-                narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+                narrate(
+                    gamingSearchStatus, StepKind.POOL,
+                    StepTone.WARN,
+                )
             }
             return
         }
         // Final winner re-proof: restart it when another
         // road stands, then trace plus STUN once more.
-        if (AetherSupervisor.runningCarrier?.type != winner.key ||
+        if (AetherSupervisor.runningCarrier?.type != winner.first ||
             exitIp.isEmpty()
         ) {
-            val carrier = carrierOf(winner.key)
+            val carrier = carrierOf(winner.first)
             val served = carrier != null && withRebuildLock("rebuild") {
                 if (!sessionAlive(gen) || networkDown) {
                     return@withRebuildLock false
                 }
                 noteNetworkKey(context)
+                exitIp = ""
+                exitCountry = ""
                 startEntryOwned(
-                    gen, context, "gaming optimize winner entry",
+                    gen, context, "gaming automatic winner entry",
                     carrierOverride = carrier,
                     candidateOnly = true,
-                    totalBudgetMs = GAMING_OPTIMIZE_START_BUDGET_MS,
+                    totalBudgetMs = GAMING_SEARCH_START_BUDGET_MS,
                 ) && sessionAlive(gen) && serveWarpLocked(
                     gen, "WARP connected", StepTone.GOOD,
                     requireProof = true,
@@ -4098,16 +4269,50 @@ object Engine {
             }
             if (!served) {
                 restoreGamingRoad(
-                    gen, context, previousCarrier, networkAtStart,
+                    gen, context, initialCarrier, networkAtStart,
                 )
-                gamingOptimizeStatus =
-                    "Optimize failed, staying on WARP"
-                narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+                gamingSearchStatus =
+                    "Automatic WARP search failed, staying on WARP"
+                if (sessionAlive(gen)) {
+                    narrate(
+                        gamingSearchStatus, StepKind.POOL,
+                        StepTone.WARN,
+                    )
+                }
                 return
             }
         }
-        val finalQuality = measureGamingQuality(gen)
-        val trace = if (finalQuality != null && finalQuality.replies > 0) {
+        var finalQuality = measureGamingQuality(gen)
+        // Remeasure honesty: a winner that remeasures worse
+        // than the measurement that won earns one recheck,
+        // never a celebration dressed as the same road. A
+        // confirmed drop out of good or fair, or a road no
+        // better than the poor standing one, restores the
+        // standing road below.
+        if (finalQuality != null &&
+            GamingPolicy.remeasureNeedsRecheck(winner.second, finalQuality)
+        ) {
+            LivingLog.log(
+                "NET", "gaming winner remeasure worse, rechecking once",
+                mapOf(
+                    "carrier" to winner.first,
+                    "measuredReplies" to winner.second.replies.toString(),
+                    "measuredMedianMs" to winner.second.medianMs.toString(),
+                    "remeasureReplies" to finalQuality.replies.toString(),
+                    "remeasureMedianMs" to finalQuality.medianMs.toString(),
+                    "remeasureLossPercent" to
+                        finalQuality.lossPercent.toString(),
+                ),
+            )
+            finalQuality = measureGamingQuality(gen) ?: finalQuality
+        }
+        val remeasureAcceptable = finalQuality != null &&
+            GamingPolicy.remeasureAcceptable(
+                initialQuality, winner.second, finalQuality,
+            )
+        val trace = if (finalQuality != null &&
+            finalQuality.replies > 0 && remeasureAcceptable
+        ) {
             runCatching {
                 CoreManager.fetchTrace(CoreManager.SOCKS_PORT, 12_000)
             }.getOrNull()
@@ -4115,50 +4320,69 @@ object Engine {
             null
         }
         if (finalQuality == null || finalQuality.replies == 0 ||
-            trace == null
+            !remeasureAcceptable || trace == null
         ) {
-            if (winner.key != previousCarrier) {
-                restoreGamingRoad(
-                    gen, context, previousCarrier, networkAtStart,
-                )
+            val restored = restoreGamingRoad(
+                gen, context, initialCarrier, networkAtStart,
+            )
+            if (restored) publishEstablishedEntry(gen, force = true)
+            gamingSearchStatus = if (restored) {
+                "Automatic WARP search failed, staying on WARP"
+            } else {
+                "Exit unproven, watcher checking"
             }
-            gamingOptimizeStatus = "Optimize failed, staying on WARP"
             if (sessionAlive(gen)) {
-                narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.WARN)
+                narrate(
+                    gamingSearchStatus, StepKind.POOL,
+                    StepTone.WARN,
+                )
             }
             return
         }
         exitIp = trace.ip
         exitCountry = trace.country
-        // The explicit Optimize order names the preferred
-        // road from here; written direct so no live switch
-        // queues behind the tournament that just proved it.
-        val protocol = when (winner.key) {
-            "wg" -> WarpProtocol.WIREGUARD
-            "h3-stun" -> WarpProtocol.MASQUE_H3
-            else -> WarpProtocol.MASQUE_H2
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_WARP_PROTOCOL, protocol.name).apply()
+        setPhase(Phase.CONNECTED, "WARP connected")
+        publishEstablishedEntry(gen, force = true)
+        // Preference contract: automatic search never
+        // rewrites the preferred protocol. The winner
+        // stands learned per network through its score; an
+        // explicit preference leads again next connect and
+        // the search steps in again only if it measures
+        // poor. The status says so when they differ.
         gamingMeasuredGen = gen
-        gamingOptimizeStatus =
-            "Best WARP road: ${carrierLabel(winner.key)}. " +
-                "WARP UDP quality ${finalQuality.word.name.lowercase()}, " +
+        gamingSearchStatus =
+            "Best WARP road: ${carrierLabel(winner.first)}. " +
+                "WARP UDP quality " +
+                "${finalQuality.word.name.lowercase()}, " +
                 "${finalQuality.medianMs} ms, " +
-                "${finalQuality.lossPercent}% loss"
+                "${finalQuality.lossPercent}% loss" +
+                if (explicitPreferred != null &&
+                    explicitPreferred != winner.first
+                ) {
+                    ". Preferred protocol unchanged"
+                } else {
+                    ""
+                }
         LivingLog.log(
-            "NET", "gaming optimize winner",
+            "NET", "gaming automatic winner",
             mapOf(
-                "carrier" to winner.key,
+                "carrier" to winner.first,
+                "initialWord" to initialQuality.word.name.lowercase(),
+                "measuredReplies" to winner.second.replies.toString(),
+                "measuredMedianMs" to winner.second.medianMs.toString(),
+                "finalReplies" to finalQuality.replies.toString(),
                 "medianMs" to finalQuality.medianMs.toString(),
                 "lossPercent" to finalQuality.lossPercent.toString(),
+                "preferenceKept" to
+                    (!GamingPolicy.rewritesPreferredProtocol())
+                        .toString(),
             ),
         )
-        narrate(gamingOptimizeStatus, StepKind.POOL, StepTone.GOOD)
+        narrate(gamingSearchStatus, StepKind.POOL, StepTone.GOOD)
     }
 
     /**
-     * Restore the road Optimize started from. True when
+     * Restore the road the automatic search started from. True when
      * that road stands serving again, proven or honestly
      * unproven under the watcher; never a chained exit.
      */
@@ -4180,6 +4404,7 @@ object Engine {
             AetherSupervisor.runningCarrier?.type == previousCarrier &&
             warpServingActive && exitIp.isNotEmpty()
         ) {
+            setPhase(Phase.CONNECTED, "WARP connected")
             return true
         }
         val carrier = previousCarrier?.let { carrierOf(it) }
@@ -4190,22 +4415,24 @@ object Engine {
             noteNetworkKey(context)
             val started = if (carrier != null) {
                 startEntryOwned(
-                    gen, context, "gaming optimize restore entry",
+                    gen, context, "gaming automatic restore entry",
                     carrierOverride = carrier,
                     candidateOnly = true,
-                    totalBudgetMs = GAMING_OPTIMIZE_RESTORE_BUDGET_MS,
+                    totalBudgetMs = GAMING_SEARCH_RESTORE_BUDGET_MS,
                 )
             } else {
-                startEntryOwned(gen, context, "gaming optimize restore entry")
+                startEntryOwned(gen, context, "gaming automatic restore entry")
             }
             if (!started || !sessionAlive(gen)) {
                 entryRestartPending.set(true)
                 return@withRebuildLock false
             }
+            exitIp = ""
+            exitCountry = ""
             serveWarpLocked(
                 gen, "WARP connected", StepTone.GOOD,
                 requireProof = false,
-            )
+            ) && exitIp.isNotEmpty()
         }
     }
 
@@ -5118,8 +5345,27 @@ object Engine {
      * requested with blank credentials runs as no-auth
      * sharing, named plainly, never refused and never silent.
      */
+    @Volatile
+    private var lastLanPostureLog: String = ""
+
     private fun logLanPosture(context: Context, where: String) {
-        if (!lanSharing(context)) return
+        if (!lanSharing(context)) {
+            lastLanPostureLog = ""
+            return
+        }
+        // Unchanged posture logs once; a changed posture
+        // or port logs again. The where tag alone is not
+        // a state change worth a line every serve.
+        val posture = when {
+            lanAuthEffective(context) -> "auth-on"
+            lanAuthEnabled(context) &&
+                lanUsername(context).trim().isNotEmpty() &&
+                lanPassword(context).trim().isNotEmpty() -> "auth-refused"
+            lanAuthEnabled(context) -> "auth-blank"
+            else -> "auth-off"
+        } + "|" + lanPort(context)
+        if (posture == lastLanPostureLog) return
+        lastLanPostureLog = posture
         when {
             lanAuthEffective(context) -> LivingLog.log(
                 "APP", "local network proxy sharing on, authentication on",
@@ -5388,6 +5634,25 @@ object Engine {
      * cores this generation owns.
      */
     fun prepare(context: Context): Boolean {
+        // Build identity in the log itself: version code
+        // alone cannot tell the arm64 and armv7 packages
+        // apart (header code 36 against arm64 APK code 35
+        // in the 2026-12-28 log), so ABI rides beside it.
+        // No versionCode scheme change.
+        runCatching {
+            val info = context.packageManager.getPackageInfo(
+                context.packageName, 0,
+            )
+            LivingLog.log(
+                "APP", "build identity",
+                mapOf(
+                    "versionName" to (info.versionName ?: "unknown"),
+                    "versionCode" to info.longVersionCode.toString(),
+                    "supportedAbis" to
+                        android.os.Build.SUPPORTED_ABIS.joinToString(","),
+                ),
+            )
+        }
         // Reconnect against a dying prepare or a shutdown still
         // tearing down: interrupt the dying thread and wait for
         // it bounded, outside the lifecycle lock, instead of
@@ -5477,9 +5742,9 @@ object Engine {
             // New session, new ground (slice 1): queued switches,
             // epochs and single-flight flags from any earlier
             // session are reset, never carried into this one.
-            if (gamingOptimizing) {
-                gamingOptimizeCancel.set(true)
-                gamingOptimizeThread?.interrupt()
+            if (gamingSearching) {
+                gamingSearchCancel.set(true)
+                gamingSearchThread?.interrupt()
             }
             pendingSwitch.set(null)
             pendingHandover.set(false)
@@ -5758,6 +6023,7 @@ object Engine {
                 ),
             )
             markConnectedIfProven(gen)
+            publishEstablishedEntry(gen)
             narrate(narrationText, StepKind.CHAIN, tone)
             if (phase == Phase.CONNECTED) scoreCleanness(gen, proof.ip)
             fireStateListener()
@@ -6992,6 +7258,7 @@ object Engine {
                         if (phase == Phase.PROVING) {
                             markConnectedIfProven(gen)
                         } else {
+                            publishEstablishedEntry(gen)
                             scoreCleanness(gen, proof.ip)
                         }
                         narrateCountryMismatch(proof.country)
@@ -9783,7 +10050,16 @@ object Engine {
                 "spareAges" to spareAgesField(),
             ) + stateFields(),
         )
-        watcherThread?.interrupt()
+        // Never interrupt ourselves: the stall verdict runs
+        // on the watcher thread and its failure road stops
+        // the watcher before stopping serving; a self
+        // interrupt made the bounded core-stop join throw
+        // at once and lie budget spent at 2 ms (log
+        // 2026-12-28 23:08 Tehran). Token invalidation
+        // already retires this watcher logically.
+        if (watcherThread !== Thread.currentThread()) {
+            watcherThread?.interrupt()
+        }
     }
 
     /**
@@ -9846,6 +10122,18 @@ object Engine {
         // expected-traffic evidence the bridge verdict needs.
         var lastCounterRxMs: Long? = null
         var lastCounterTxMs: Long? = null
+        // Bulk received TUN flow, the verdict floor core
+        // flow already had: retry trickle both directions
+        // read as flowing and protected a half-dead entry
+        // through six verdicts (device log 2026-12-28).
+        // Bulk stamps only when received bytes rise by
+        // CORE_FLOW_MIN_BYTES inside one ping timeout;
+        // trickle never accumulates into bulk because an
+        // aged baseline rebases silently. Heartbeat
+        // suspension still reads plain received freshness.
+        var lastBulkCounterRxMs: Long? = null
+        var bulkRxBaselineBytes = -1L
+        var bulkRxBaselineMs = 0L
         // Core traffic flow, the LAN seam: guests on the
         // local network proxy ride the serving core without
         // moving one TUN counter, so TUN freshness alone
@@ -9883,17 +10171,17 @@ object Engine {
         // Zeptun upstream bytes moving while TUN bytes stand
         // still, or the published core traffic totals moving
         // while bridge bytes stand still, is strong evidence
-        // on either bridge; Zeptun active flows with traffic
-        // flowing fresh when the freeze began is weaker
-        // evidence, enough to engage the Hev fallback but
-        // never, on Hev where no fallback remains, to fail
-        // closed alone. An idle phone freezes its counters
-        // legitimately and signals nothing.
+        // on either bridge. Active flows are never evidence:
+        // open flows idle legitimately and that weak leg
+        // condemned Zeptun in every session. An idle phone
+        // freezes its counters legitimately and signals
+        // nothing.
         var frozenSinceMs = 0L
         var frozenTx = -1L
         var frozenRx = -1L
         var frozenUpstream = -1L
         var frozenTotalsBytes = -1L
+        var frozenTotalsBridgeHev: Boolean? = null
         // Published core traffic totals as raw bytes, the
         // numbers the service publishes beside the display
         // strings, never parsed back out of formatted text.
@@ -10256,6 +10544,12 @@ object Engine {
                 counterBlind = false
                 frozenBlind = false
                 frozenSinceMs = 0L
+                frozenTx = -1L
+                frozenRx = -1L
+                frozenUpstream = -1L
+                frozenTotalsBytes = -1L
+                frozenTotalsBridgeHev = null
+                frozenFlowFresh = false
                 LivingLog.log("NET", "bridge changed under watcher, monitoring fresh")
                 restartMonitoring()
             }
@@ -10341,6 +10635,7 @@ object Engine {
                         }
                     }
                     frozenTotalsBytes = publishedTotalsBytes()
+                    frozenTotalsBridgeHev = bridgeIsHev
                     // Expected-traffic evidence from counters
                     // alone: both directions actually rose
                     // inside the flow timeout before the
@@ -10372,17 +10667,63 @@ object Engine {
                         upstreamRxNow + upstreamTxNow - frozenUpstream >
                         SPARE_BUSY_BYTES_PER_SEC
                     val totalsMoved = frozenFlowFresh && frozenTotalsBytes >= 0L &&
-                        publishedTotalsBytes() - frozenTotalsBytes > SPARE_BUSY_BYTES_PER_SEC
+                        BridgeVerdictPolicy.totalsMovedLeg(
+                            baselineBridgeIsHev = frozenTotalsBridgeHev,
+                            bridgeIsHev = bridgeIsHev,
+                            totalsDeltaBytes =
+                                publishedTotalsBytes() - frozenTotalsBytes,
+                            busyThresholdBytes = SPARE_BUSY_BYTES_PER_SEC,
+                        )
                     val activeFlows = if (bridgeIsHev) 0L else counter(12) + counter(19)
-                    val weakExpected = !bridgeIsHev && frozenFlowFresh && activeFlows > 0L
-                    if (upstreamMoved || totalsMoved || weakExpected) {
+                    // Active flows alone never condemn the
+                    // bridge: open flows idle legitimately,
+                    // frozen counters are ordinary quiet and
+                    // the probe bypasses the TUN. That weak
+                    // leg switched Zeptun to Hev about 15 s
+                    // after traffic stopped in every session
+                    // (latest23 log 2026-12-28 23:03 and
+                    // 23:12 Tehran, weak only, no strong leg).
+                    // Only strong movement may probe and signal.
+                    val strongExpected = BridgeVerdictPolicy.frozenSuspect(
+                        frozenFlowFresh = frozenFlowFresh,
+                        upstreamMoved = upstreamMoved,
+                        totalsMoved = totalsMoved,
+                        activeFlows = activeFlows,
+                        probeOk = true,
+                    )
+                    if (strongExpected) {
                         val replyBefore = lastReplyMs ?: 0L
                         val probeStartedMs = nowMs()
                         sendPing(flowGuard = false)
                         if (!sessionAlive(gen) || token != watcherGen.get()) return
                         val probeOk = (lastReplyMs ?: 0L) > replyBefore &&
                             (lastReplyMs ?: 0L) >= frozenSinceMs
-                        if (probeOk) {
+                        if (BridgeVerdictPolicy.frozenSuspect(
+                                frozenFlowFresh = frozenFlowFresh,
+                                upstreamMoved = upstreamMoved,
+                                totalsMoved = totalsMoved,
+                                activeFlows = activeFlows,
+                                probeOk = probeOk,
+                            )
+                        ) {
+                            if (bridgeIsHev) {
+                                // Hev has no bridge to switch
+                                // to and the service stands a
+                                // running Hev down, so totals
+                                // movement alone logs and sets
+                                // ping-only judging, never
+                                // narrates or signals a switch
+                                // that cannot happen.
+                                frozenBlind = true
+                                LivingLog.log(
+                                    "NET",
+                                    "hev counters frozen while totals move, ping-only judging, no switch",
+                                    mapOf(
+                                        "totalsDeltaBytes" to
+                                            (publishedTotalsBytes() - frozenTotalsBytes).toString(),
+                                    ),
+                                )
+                            } else {
                             val firstSignal = !bridgeFailureSignalled
                             bridgeFailureSignalled = true
                             lastBridgeSignalMs = now
@@ -10393,7 +10734,7 @@ object Engine {
                                     "bridge" to if (bridgeIsHev) "hev" else "zeptun",
                                     "frozenMs" to (now - frozenSinceMs).toString(),
                                     "frozenFlowFresh" to frozenFlowFresh.toString(),
-                                    "weakExpected" to weakExpected.toString(),
+                                    "weakExpected" to "false",
                                     "upstreamMoved" to upstreamMoved.toString(),
                                     "totalsMoved" to totalsMoved.toString(),
                                     "activeFlows" to activeFlows.toString(),
@@ -10419,10 +10760,14 @@ object Engine {
                                 ),
                             )
                             if (firstSignal) {
-                                narrate("Bridge stalled, switching bridge", StepKind.NET, StepTone.WARN)
+                                narrate(
+                                    BridgeVerdictPolicy.narration(bridgeIsHev),
+                                    StepKind.NET, StepTone.WARN,
+                                )
                             }
                             runCatching { bridgeFailureListener?.invoke() }
                             if (!sessionAlive(gen) || token != watcherGen.get()) return
+                            }
                         }
                     }
                 }
@@ -10493,6 +10838,16 @@ object Engine {
                         lastSeenRxMs = now
                         lastCounterRxMs = now
                         lastReceivedFlowMs = now
+                    }
+                    if (bulkRxBaselineBytes < 0L ||
+                        now - bulkRxBaselineMs >= PING_TIMEOUT_MS
+                    ) {
+                        bulkRxBaselineBytes = rx
+                        bulkRxBaselineMs = now
+                    } else if (rx - bulkRxBaselineBytes >= CORE_FLOW_MIN_BYTES) {
+                        lastBulkCounterRxMs = now
+                        bulkRxBaselineBytes = rx
+                        bulkRxBaselineMs = now
                     }
                     if (tx > netTx) {
                         lastSeenTxMs = now
@@ -10646,11 +11001,11 @@ object Engine {
                         // the TUN. Either both-direction flow
                         // protects the entry from condemnation
                         // and lets the exit trace decide.
-                        val seenRx = lastCounterRxMs
+                        val seenRx = lastBulkCounterRxMs
                         val seenTx = lastCounterTxMs
                         val tunFlowing = !counterBlind && !frozenBlind &&
                             seenRx != null && seenTx != null &&
-                            now - seenRx <= TRAFFIC_FLOW_TIMEOUT_MS &&
+                            now - seenRx <= PING_TIMEOUT_MS &&
                             now - seenTx <= TRAFFIC_FLOW_TIMEOUT_MS
                         val coreDownSeen = lastCoreDownMs
                         val coreUpSeen = lastCoreUpMs
@@ -10837,6 +11192,7 @@ object Engine {
         if (!pinnedNow) {
             incidentVerdicts++
             if (incidentBudget == null) incidentBudget = ScanBudget()
+            noteIncidentBaseline()
         }
         // WARP-only stall: there is no exit to switch, the
         // entry is the exit, so every stall verdict is entry
@@ -10899,9 +11255,18 @@ object Engine {
                 fireStateListener()
                 return
             }
+            noteIncidentBaseline()
+            incidentTraceFailures++
             LivingLog.log(
                 "NET",
                 "traffic flowing but exit trace failed, switching exit, entry not restarted",
+                mapOf(
+                    "traceLegs" to trace.legs,
+                    "traceFailures" to incidentTraceFailures.toString(),
+                    "coreDownDeltaBytes" to incidentCoreDownDeltaBytes().toString(),
+                    "bulkReceivedFresh" to "true",
+                    "entryEscalated" to entryEscalatedInIncident.toString(),
+                ),
             )
             lastVerdictWasEntry = false
         } else {
@@ -11083,15 +11448,24 @@ object Engine {
     }
 
     /** Exit trace outcome: proof, or gate busy as its own fact, never read as proof failure. */
-    private data class TraceOutcome(val proof: CoreManager.ExitProof?, val gateBusy: Boolean)
+    private data class TraceOutcome(
+        val proof: CoreManager.ExitProof?,
+        val gateBusy: Boolean,
+        val legs: String = "trace:not-run",
+    )
 
     private fun gatedTrace(): TraceOutcome {
         val got = acquireProbePermitsTimed(1, PING_DELAY_MS, "exit trace proof")
-        if (!got) return TraceOutcome(null, gateBusy = true)
+        if (!got) return TraceOutcome(null, gateBusy = true, legs = "trace:gate-busy")
         return try {
+            val (proof, legs) = CoreManager.fetchTraceLegs(
+                CoreManager.SOCKS_PORT, TRAFFIC_FLOW_TIMEOUT_MS.toInt(),
+            )
             TraceOutcome(
-                CoreManager.fetchTrace(CoreManager.SOCKS_PORT, TRAFFIC_FLOW_TIMEOUT_MS.toInt()),
+                proof,
                 gateBusy = false,
+                legs = legs.joinToString(",") { it.text }
+                    .ifEmpty { "trace:no-legs" },
             )
         } catch (e: Throwable) {
             LivingLog.log(
@@ -11520,6 +11894,19 @@ object Engine {
                 LivingLog.log("NET", "wake recheck skipped, rebuild under way")
                 return
             }
+            if (pendingHandover.get()) {
+                // A pending handover claim owns the rebuild
+                // on the new ground. Wake recovery beside it
+                // rebuilt entry and serving, then the pending
+                // reload rebuilt again (earlier boot log
+                // 2026-12-28 22:44 Tehran). Resume the claim
+                // road instead of a second recovery.
+                LivingLog.log(
+                    "NET", "wake recheck coalesced into pending handover",
+                )
+                onNetworkAvailable(changed = true)
+                return
+            }
             // Received flow inside the heartbeat interval
             // is proof the chain is alive right now: no
             // watcher replacement, no initial ping beside
@@ -11883,8 +12270,15 @@ object Engine {
             narrate("Entry gateway rejected, reconnecting", StepKind.ENTRY, StepTone.WARN)
             true
         }
+        // Stale fill evidence condemns nobody, and it must
+        // not stop the switch either: the exit proof failure
+        // is real and the next spare is the standing road.
+        // Stopping on it burned one spare per verdict and
+        // refunded the incident cap four times in the
+        // 2026-12-28 log. Gate-busy, outside-unknown and
+        // condemned-peer still stop.
         SwitchGhostAction.DEFER -> outcome.classification?.deferReason in
-            setOf("gate-busy", "outside-unknown", "condemned-peer", "stale-fill-evidence")
+            setOf("gate-busy", "outside-unknown", "condemned-peer")
         SwitchGhostAction.NONE, SwitchGhostAction.POOL_SUSPECT -> false
     }
 
@@ -11894,6 +12288,66 @@ object Engine {
     // rebuildLock with ownership rechecked inside. Proof failure on a
     // switch restores the previous exit; it never leaves the TUN
     // pointing at an unproven or dead SOCKS while claiming connected.
+
+    /**
+     * One plain entry restart after exit-side exhaustion:
+     * whole eligible pool proved none while the small entry
+     * witness crossed and core download stayed frozen, or
+     * repeated trace failure reached the incident length.
+     * No combination is condemned and no gateway is
+     * forgotten; the owed restart drains after this switch
+     * through recoverEntry, remembered lead first, exactly
+     * the fresh spawn that cured the 2026-12-28 log.
+     * Spawn-bound: an entry restart by any other road in
+     * this incident already spent the escalation.
+     */
+    private fun maybeEscalateEntryRestart(
+        evidence: BatchEvidence,
+        outcome: SwitchGhostOutcome,
+    ): Boolean {
+        noteIncidentBaseline()
+        val wholePool = GhostEntryGuard.wholePoolExhaustedShape(
+            evidence.tested, evidence.proved, evidence.poolSize,
+        )
+        val entryAlive = outcome.classification?.verdict ==
+            GhostEntryGuard.Verdict.ENTRY_ALIVE
+        val spawnBound = incidentBaselineSpawnGen < 0 ||
+            incidentBaselineSpawnGen == entrySpawnGen.get()
+        val escalate = spawnBound && (wholePool && entryAlive ||
+            incidentTraceFailures >= INCIDENT_MAX_VERDICTS) &&
+            GhostEntryGuard.shouldEscalateEntryRestart(
+                traceFailures = incidentTraceFailures,
+                incidentVerdictLimit = INCIDENT_MAX_VERDICTS,
+                wholePoolExhausted = wholePool,
+                coreDownloadDeltaBytes = incidentCoreDownDeltaBytes(),
+                bulkReceivedThresholdBytes = GhostEntryGuard.RX_PROOF_BYTES,
+                alreadyEscalated = entryEscalatedInIncident,
+                bulkReceivedFresh = false,
+            )
+        LivingLog.log(
+            "NET", "exit exhaustion entry escalation judged",
+            mapOf(
+                "escalate" to escalate.toString(),
+                "wholePoolExhausted" to wholePool.toString(),
+                "entryAlive" to entryAlive.toString(),
+                "tested" to evidence.tested.toString(),
+                "proved" to evidence.proved.toString(),
+                "poolSize" to evidence.poolSize.toString(),
+                "traceFailures" to incidentTraceFailures.toString(),
+                "coreDownDeltaBytes" to incidentCoreDownDeltaBytes().toString(),
+                "alreadyEscalated" to entryEscalatedInIncident.toString(),
+                "spawnBound" to spawnBound.toString(),
+                "entryLegs" to (outcome.classification?.entryLegs ?: "entry:not-judged"),
+            ),
+        )
+        if (!escalate) return false
+        entryEscalatedInIncident = true
+        lastVerdictWasEntry = true
+        entryRestartForgetGateway.set(false)
+        entryRestartPending.set(true)
+        narrate("Entry down, reconnecting", StepKind.ENTRY, StepTone.WARN)
+        return true
+    }
 
     private fun switchChecked(
         gen: Int,
@@ -11972,7 +12426,9 @@ object Engine {
                     tornDownPrevious = null
                 }
                 if (outcome.action == SwitchGhostAction.DEFER &&
-                    verdictSpent && !deferRefunded
+                    GhostEntryGuard.deferRefundsIncidentVerdict(
+                        outcome.classification?.deferReason,
+                    ) && verdictSpent && !deferRefunded
                 ) {
                     // Deferred verdict refunds the incident
                     // verdict this switch spent, once, and
@@ -11987,6 +12443,9 @@ object Engine {
                     if (outcome.action == SwitchGhostAction.DEFER) {
                         narrate("Checking busy, staying", StepKind.POOL, StepTone.WARN)
                     }
+                    return false
+                }
+                if (maybeEscalateEntryRestart(evidence, outcome)) {
                     return false
                 }
                 if (evidence.gateBusy) {
@@ -12028,7 +12487,9 @@ object Engine {
                 gen, "stall switch serve proof failed",
             )
             if (serveOutcome.action == SwitchGhostAction.DEFER &&
-                verdictSpent && !deferRefunded
+                GhostEntryGuard.deferRefundsIncidentVerdict(
+                    serveOutcome.classification?.deferReason,
+                ) && verdictSpent && !deferRefunded
             ) {
                 deferRefunded = true
                 incidentVerdicts = (incidentVerdicts - 1).coerceAtLeast(0)
@@ -12209,15 +12670,19 @@ object Engine {
         // a switch candidate whose proof fails and rolls
         // back was never served.
         val spareAgesBeforeServe = spareAgesField()
-        synchronized(spareLock) { spares.removeAll { it.candidate.raw == next.raw } }
-        LivingLog.log(
-            "POOL", "serving candidate removed from spares",
-            mapOf(
-                "name" to next.name,
-                "spareAgesBefore" to spareAgesBeforeServe,
-                "spareAges" to spareAgesField(),
-            ) + stateFields(),
-        )
+        val removedFromSpares = synchronized(spareLock) {
+            spares.removeAll { it.candidate.raw == next.raw }
+        }
+        if (removedFromSpares) {
+            LivingLog.log(
+                "POOL", "serving candidate removed from spares",
+                mapOf(
+                    "name" to next.name,
+                    "spareAgesBefore" to spareAgesBeforeServe,
+                    "spareAges" to spareAgesField(),
+                ) + stateFields(),
+            )
+        }
         activeName = ""
         pingMs = -1
         exitIp = ""
@@ -12329,6 +12794,7 @@ object Engine {
                 mapOf("ip" to redactedIp(proof.ip), "loc" to proof.country, "warp" to proof.warp),
             )
             markConnectedIfProven(gen)
+            publishEstablishedEntry(gen)
             narrate(narrationText, StepKind.CHAIN, tone)
             narrateCountryMismatch(proof.country)
             val pinNow = SavedExits.pinned(context)
@@ -14171,15 +14637,41 @@ object Engine {
      * Packets from apps with none back and no opened TCP is
      * the carried-nothing verdict.
      */
+    @Volatile
+    private var zeptunProofBaseline: BridgeVerdictPolicy.ZeptunCounters? = null
+
+    private fun zeptunCountersSnapshot(): BridgeVerdictPolicy.ZeptunCounters =
+        BridgeVerdictPolicy.ZeptunCounters(
+            fromAppsPackets = counter(0),
+            toAppsPackets = counter(2),
+            tcpOpened = counter(13),
+            tcpFailed = counter(17),
+            upstreamRxBytes = counter(28),
+            upstreamTxBytes = counter(29),
+        )
+
+    /** Capture the serving-ready baseline the proof judges deltas from. */
+    fun captureZeptunProofBaseline() {
+        zeptunProofBaseline = zeptunCountersSnapshot()
+        LivingLog.log(
+            "TUN", "zeptun proof baseline captured",
+            mapOf("stats" to zeptunStatsLine()),
+        )
+    }
+
+    /**
+     * Carrying since the proof baseline, never cumulative:
+     * local replies and resets from the kill-switch TUN
+     * window read carrying in the 2026-12-28 log while
+     * upstream bytes stood at zero and every TCP open had
+     * failed. Upstream movement or a successful TCP open
+     * inside the window is the proof; idle is not death.
+     */
     fun zeptunCarrying(): Boolean {
-        val fromApps = counter(0)
-        val toApps = counter(2)
-        val opened = counter(13)
-        val failed = counter(17)
+        val now = zeptunCountersSnapshot()
         logZeptunCounters()
-        if (fromApps <= 0) return true
-        if (toApps > 0) return true
-        return opened > 0 && failed < opened
+        val baseline = zeptunProofBaseline ?: now
+        return BridgeVerdictPolicy.zeptunCarryingSince(baseline, now)
     }
 
     fun logZeptunCounters() {
@@ -14255,13 +14747,12 @@ object Engine {
                 return
             }
             shutdownInFlight = true
-            if (gamingOptimizing) {
-                gamingOptimizeCancel.set(true)
-                gamingOptimizeThread?.interrupt()
+            if (gamingSearching) {
+                gamingSearchCancel.set(true)
+                gamingSearchThread?.interrupt()
             }
-            gamingOptimizePending.set(false)
             gamingQuality = null
-            gamingOptimizeStatus = ""
+            gamingSearchStatus = ""
             blockingHold = false
             alwaysOnActive = false
             lockdownActive = false
@@ -14786,8 +15277,8 @@ object Engine {
     private const val KEY_COUNTRY = "country"
     private const val KEY_WARP_PROTOCOL = "warp_protocol"
     private const val KEY_GAMING_MODE = "gaming_mode"
-    private const val GAMING_OPTIMIZE_START_BUDGET_MS = 75_000L
-    private const val GAMING_OPTIMIZE_RESTORE_BUDGET_MS = 90_000L
+    private const val GAMING_SEARCH_START_BUDGET_MS = 75_000L
+    private const val GAMING_SEARCH_RESTORE_BUDGET_MS = 90_000L
     private const val KEY_ROUTING_ENABLED = "routing_enabled"
     private const val KEY_MANUAL_BYPASS = "manual_bypass"
     private const val KEY_BYPASS_LAN = "bypass_lan"

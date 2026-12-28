@@ -272,7 +272,7 @@ class VisualFixTest {
         // direction like every step row: no LTR layout
         // pin on its row, icon at the logical start.
         val entryRow = main.substringAfter("private fun buildHistoryEntryRow(")
-            .substringBefore("private fun renderHistoryEntryLine(")
+            .substringBefore("private fun renderHistoryEntryLines(")
         assertFalse(entryRow.contains("LAYOUT_DIRECTION_LTR"))
         // No platform window animation beside the manual
         // sheet and panel motion: both dialog sessions
@@ -523,10 +523,10 @@ class VisualFixTest {
         // as a step row with the entry icon chip, and the
         // whole rectangle hides while no entry stands.
         assertTrue(main.contains("private fun buildHistoryEntryRow(text: TextView): View"))
-        assertTrue(main.contains("val entryRow = buildHistoryEntryRow(entryText)"))
-        assertTrue(main.contains("addView(entryRow)"))
+        assertTrue(main.contains("val row = buildHistoryEntryRow(text)"))
+        assertTrue(main.contains("addView(entryList)"))
         assertTrue(main.contains("stepIcon(StepKind.ENTRY)"))
-        assertTrue(main.contains("renderHistoryEntryLine(entryRow, entryText)"))
+        assertTrue(main.contains("renderHistoryEntryLines()"))
         assertFalse(main.contains("historyEntryView"))
         assertFalse(main.contains("entry line under the Session steps title"))
     }

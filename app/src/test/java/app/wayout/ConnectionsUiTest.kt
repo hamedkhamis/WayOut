@@ -237,12 +237,13 @@ class ConnectionsUiTest {
         assertTrue(main.contains("HapticFeedbackConstants.LONG_PRESS"))
         assertFalse(main.contains("wrapper.performHapticFeedback("))
         assertEquals(4, main.split("setOnClickListener {").size - 1)
-        // Exactly 74 haptic click sites stand: 73 after
-        // the status card ping chip, plus the Gaming
-        // Optimize WARP road button. Exact, so a button
+        // Exactly 73 haptic click sites stand: the status
+        // card ping chip was the last addition, and the
+        // gaming automatic search carries no button at all
+        // (user ruling 2026-12-28). Exact, so a button
         // losing its haptic or a new silent button fails
         // here.
-        assertEquals(74, main.split("setHapticClickListener {").size - 1)
+        assertEquals(73, main.split("setHapticClickListener {").size - 1)
         // Helper definition, click road, two switch roads
         // and the sheet handle tap road.
         assertEquals(5, main.split("playMainHaptic()").size - 1)

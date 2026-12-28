@@ -1062,7 +1062,7 @@ object AetherSupervisor {
      * existing evidence cuts (WireGuard capped at 45 s an
      * attempt), then every other road follows as fallback,
      * forced-family and WireGuard included.
-     * [candidateOnlyCarrier] is the Gaming Optimize road:
+     * [candidateOnlyCarrier] is the gaming automatic search road:
      * only that carrier's lead and forced-family plans
      * stand, remembered gateways first, ghost avoidance
      * whole, under [totalBudgetMs] instead of the standing
@@ -1651,7 +1651,7 @@ object AetherSupervisor {
         }
         when {
             candidateOnlyCarrier != null -> {
-                // Gaming Optimize candidate: this carrier
+                // Gaming automatic candidate: this carrier
                 // alone. MASQUE lead combinations with
                 // remembered peers first, then its forced
                 // families where a route stands; WireGuard

@@ -107,6 +107,8 @@ object CoreManager {
 
     @Volatile
     private var controller: CoreController? = null
+    private var unconfirmedStopRetries = 0
+    private var lastConfigShapeLog: String = ""
 
     /**
      * The last config that started and stayed running, kept so a
@@ -1043,11 +1045,21 @@ object CoreManager {
             return false
         }
         val worker = claimedWorker ?: existingWorker ?: return false
+        val joinStartedMs = System.currentTimeMillis()
         var interrupted = false
-        try {
-            worker.join(timeoutMs)
-        } catch (e: InterruptedException) {
-            interrupted = true
+        // A stale interrupt flag must not shorten the
+        // bounded join: clear and retry until the deadline,
+        // restore the flag after. The 2026-12-28 log read
+        // budget spent at 2 ms of a 12 s budget this way.
+        while (worker.isAlive) {
+            val remainingMs = timeoutMs -
+                (System.currentTimeMillis() - joinStartedMs)
+            if (remainingMs <= 0L) break
+            try {
+                worker.join(remainingMs)
+            } catch (e: InterruptedException) {
+                interrupted = true
+            }
         }
         if (interrupted) Thread.currentThread().interrupt()
         if (worker.isAlive) {
@@ -1060,7 +1072,13 @@ object CoreManager {
                 } else {
                     "core stop already running, joined it instead of stacking"
                 },
-                mapOf("what" to what, "budgetMs" to timeoutMs.toString()),
+                mapOf(
+                    "what" to what, "budgetMs" to timeoutMs.toString(),
+                    "elapsedMs" to
+                        (System.currentTimeMillis() - joinStartedMs).toString(),
+                    "interrupted" to interrupted.toString(),
+                    "claimedWorker" to (claimedWorker != null).toString(),
+                ),
             )
             return false
         }
@@ -1148,11 +1166,13 @@ object CoreManager {
             // Keep controller and lastGoodConfig: the core may
             // still be serving, its error log is still being
             // written, and a later stop must be able to retry.
+            unconfirmedStopRetries++
             LivingLog.log(
                 "CHAIN", "serving stop did not confirm, controller kept for retry",
                 mapOf(
                     "reason" to reason, "callerFn" to callerFn,
                     "stopMs" to (System.currentTimeMillis() - stopStartedAt).toString(),
+                    "unconfirmedStopRetries" to unconfirmedStopRetries.toString(),
                 ) + controllerFields(),
             )
             return false
@@ -1165,8 +1185,12 @@ object CoreManager {
             mapOf(
                 "reason" to reason, "callerFn" to callerFn,
                 "stopMs" to (System.currentTimeMillis() - stopStartedAt).toString(),
+                "unconfirmedStopRetries" to unconfirmedStopRetries.toString(),
+                "stopRetryOutcome" to
+                    if (unconfirmedStopRetries > 0) "confirmed-after-retry" else "confirmed",
             ) + controllerFields(),
         )
+        unconfirmedStopRetries = 0
         // The core's own record of this run, tailed into the living
         // log with destinations redacted, bounded to the last
         // lines so the export stays small. The files themselves
@@ -1882,7 +1906,8 @@ object CoreManager {
             val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
             if (remainingMs <= 0) break
             val shareMs = (remainingMs / (hosts.size - index)).toInt().coerceAtLeast(1)
-            val (proof, leg) = fetchTraceHostLeg(socksPort, host, shareMs)
+            val hostClass = if (index == 0) "primary" else "fallback" + index
+            val (proof, leg) = fetchTraceHostLeg(socksPort, host, shareMs, hostClass)
             legs.add(leg)
             if (proof != null) return proof to legs
         }
@@ -1914,11 +1939,15 @@ object CoreManager {
     }
 
     private fun fetchTraceHostLeg(
-        socksPort: Int, host: String, timeoutMs: Int,
+        socksPort: Int, host: String, timeoutMs: Int, hostClass: String,
     ): Pair<ExitProof?, WitnessLeg> {
         val started = System.nanoTime()
+        // Host class only, never the destination itself:
+        // primary, fallback1, fallback2, with outcome,
+        // elapsed and share, so a trace failure names its
+        // error and duration in the exported log.
         fun leg(outcome: String, answered: Boolean) = WitnessLeg(
-            "trace:" + outcome + ":" +
+            "trace:" + hostClass + ":" + outcome + ":" +
                 ((System.nanoTime() - started) / 1_000_000L) + "/" + timeoutMs,
             answered,
         )
@@ -2270,6 +2299,9 @@ object CoreManager {
         // fixed by construction here; the byte count is the
         // diagnostic. Serving configs keep the full shape.
         if (kind == "speedtest" || kind == "candidate-proof") {
+            val shapeKey = kind + "|" + config.length
+            if (shapeKey == lastConfigShapeLog) return
+            lastConfigShapeLog = shapeKey
             LivingLog.log(
                 "CHAIN", "config shape",
                 mapOf("kind" to kind, "bytes" to config.length.toString()),
@@ -2293,17 +2325,21 @@ object CoreManager {
             ?.get("rules") as? kotlinx.serialization.json.JsonArray)?.size ?: 0
         val dnsServers = ((root["dns"] as? kotlinx.serialization.json.JsonObject)
             ?.get("servers") as? kotlinx.serialization.json.JsonArray)?.size ?: 0
+        val shapeFields = mapOf(
+            "kind" to kind,
+            "topKeys" to root.keys.joinToString(","),
+            "inbounds" to tags("inbounds"),
+            "outbounds" to tags("outbounds"),
+            "rules" to rules.toString(),
+            "dnsServers" to dnsServers.toString(),
+            "bytes" to config.length.toString(),
+        )
+        val shapeKey = shapeFields.values.joinToString("|")
+        if (shapeKey == lastConfigShapeLog) return
+        lastConfigShapeLog = shapeKey
         LivingLog.log(
             "CHAIN", "config shape",
-            mapOf(
-                "kind" to kind,
-                "topKeys" to root.keys.joinToString(","),
-                "inbounds" to tags("inbounds"),
-                "outbounds" to tags("outbounds"),
-                "rules" to rules.toString(),
-                "dnsServers" to dnsServers.toString(),
-                "bytes" to config.length.toString(),
-            ),
+            shapeFields,
         )
     }
 

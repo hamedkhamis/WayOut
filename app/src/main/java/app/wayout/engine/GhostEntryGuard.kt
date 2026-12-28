@@ -631,6 +631,63 @@ object GhostEntryGuard {
         receivedBytes >= RX_PROOF_BYTES || provedCandidates > 0
 
     /**
+     * Recovery escalation after exit-side exhaustion, pure.
+     * Device log 2026-12-28: a five-config Saved pool
+     * trace-failed six times, four spares failed proof and
+     * restored unproven, two whole-pool rounds tested four
+     * and proved none while the entry witness crossed small
+     * data, core download stayed frozen and TUN trickle in
+     * both directions kept reading as flowing traffic. The
+     * same pool proved at once behind a fresh entry.
+     *
+     * Small witness data and trickle therefore protect the
+     * entry only until the exit side is exhausted: a whole
+     * eligible pool proving none, or repeated trace failure
+     * reaching the standing incident verdict length, with
+     * no bulk received core download since the incident
+     * baseline, escalates to one entry restart. This is
+     * not a ghost verdict and condemns no combination or
+     * learned memory; the restart rides the standing plan.
+     * Bulk received download at the caller's standing busy
+     * threshold is real carriage and blocks escalation, so
+     * one trace failure beside a flowing download never
+     * restarts the entry. Already-escalated incidents do
+     * not escalate again until proof or ground change
+     * resets them, bounding same-dead-config rounds.
+     */
+    fun shouldEscalateEntryRestart(
+        traceFailures: Int,
+        incidentVerdictLimit: Int,
+        wholePoolExhausted: Boolean,
+        coreDownloadDeltaBytes: Long,
+        bulkReceivedThresholdBytes: Long,
+        alreadyEscalated: Boolean,
+        bulkReceivedFresh: Boolean = false,
+    ): Boolean {
+        if (alreadyEscalated) return false
+        if (bulkReceivedFresh) return false
+        if (coreDownloadDeltaBytes >= bulkReceivedThresholdBytes) {
+            return false
+        }
+        return wholePoolExhausted ||
+            traceFailures >= incidentVerdictLimit
+    }
+
+    /**
+     * Which ghost deferrals refund an incident verdict.
+     * A busy probe gate and an unknown outside road judged
+     * nothing, so they refund. Stale fill evidence judged
+     * plenty: the serve proof failed, only the refill
+     * binding aged out. Refunding it let every spare proof
+     * failure in the 2026-12-28 log spend and refund the
+     * same verdict, so the incident cap never landed and
+     * the loop ran until the pool was empty. Stale
+     * evidence still condemns nobody; it simply counts.
+     */
+    fun deferRefundsIncidentVerdict(deferReason: String?): Boolean =
+        deferReason == "gate-busy" || deferReason == "outside-unknown"
+
+    /**
      * Persistent ghost evidence for one carrier: a bounded
      * list of records, one per exact combination keyed by
      * SNI, fingerprint and peer, where a null peer is the

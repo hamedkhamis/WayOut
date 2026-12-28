@@ -192,14 +192,14 @@ object GpsSpoof {
      * mode, and no guess is made for it.
      */
     private fun proxyOrSplit(context: Context): Boolean {
-        // Gaming whole phone stands down the split leg:
-        // the standing TUN mode decides when it stands,
-        // the gaming override decides the next raise.
+        // The standing TUN mode decides when it stands;
+        // before a raise, the saved split policy decides.
+        // Gaming never overrides either (user correction
+        // 2026-12-28).
         val split = when (Engine.tunSplitMode) {
             "bypass", "general" -> true
-            "off", "gaming-whole-phone" -> false
-            else -> Engine.perAppEnabled(context) &&
-                !Engine.gamingWholePhone(context)
+            "off" -> false
+            else -> Engine.perAppEnabled(context)
         }
         return !(Engine.isVpnMode(context) || Engine.alwaysOnActive ||
             Engine.lockdownActive) || split

@@ -89,6 +89,7 @@ import app.wayout.engine.Cleanness
 import app.wayout.engine.Connections
 import app.wayout.engine.CoreManager
 import app.wayout.engine.Engine
+import app.wayout.engine.EntryEndpointHistoryPolicy
 import app.wayout.engine.GeoAssets
 import app.wayout.engine.GpsSpoof
 import app.wayout.engine.GpsSpoofPolicy
@@ -352,8 +353,9 @@ class MainActivity : Activity() {
     // append new steps live and keep the list pinned to the newest.
     private var historySession: SheetSession? = null
     private var historyList: LinearLayout? = null
-    private var historyEntryRow: View? = null
-    private var historyEntryText: TextView? = null
+    private var historyEntryList: LinearLayout? = null
+    private var historyEntryRendered:
+        List<EntryEndpointHistoryPolicy.Record> = emptyList()
     private var historyScroll: ScrollView? = null
     private var historyRendered: List<NarrationStep> = emptyList()
     // Auto-scroll state for the open sheet (user order
@@ -11846,7 +11848,9 @@ class MainActivity : Activity() {
         // WARP-only expansion only. No game identification,
         // catalog, launcher offer or app picker. The switch
         // persists at once and keeps the sheet open, so the
-        // quality line and Optimize stand in the same place;
+        // quality line stands in the same place; optimization
+        // is automatic only when the road measures poor, with
+        // no separate button (user rulings 2026-12-28);
         // it selects WARP-only when turning on and keeps
         // WARP-only selected when turning off. Preferred
         // protocol rows above stay priority only.
@@ -11862,11 +11866,11 @@ class MainActivity : Activity() {
         })
         body.addView(TextView(this).apply {
             text = L10n.t(
-                "Whole phone traffic goes through WARP alone. " +
+                "Traffic goes through WARP alone. Your split " +
+                    "tunneling settings apply exactly as saved. " +
                     "Background refreshes wait, the road is measured " +
-                    "with UDP, and Optimize tests each protocol " +
-                    "before you play. Your split tunneling settings " +
-                    "return when gaming ends.",
+                    "with UDP, and a better protocol is tried " +
+                    "automatically only when it measures poor.",
             )
             gravity = Gravity.START
             textDirection = appTextDirection()
@@ -11899,31 +11903,6 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         body.addView(gamingStatus)
-        val optimizeButton = TextView(this).apply {
-            gravity = Gravity.CENTER
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            textSize = DesignTokens.Type.Body
-            typeface = rajdhaniBold
-            setTextColor(palette.onPrimary)
-            background = rounded(palette.primary, DesignTokens.Radius.Chip)
-            minimumHeight = dp(DesignTokens.Component.MinTouchDp)
-            setPadding(dp(DesignTokens.Space.S2), dp(10), dp(DesignTokens.Space.S2), dp(10))
-            setHapticClickListener {
-                Engine.optimizeWarpRoad(this@MainActivity)
-                refresh()
-            }
-        }
-        addPressScale(optimizeButton)
-        body.addView(
-            optimizeButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                setMargins(dp(DesignTokens.Space.S1), dp(4), dp(DesignTokens.Space.S1), dp(8))
-            },
-        )
         fun syncGamingRow() {
             val gaming = Engine.gamingMode(this@MainActivity)
             if (gamingSwitch.isChecked != gaming) {
@@ -11931,18 +11910,10 @@ class MainActivity : Activity() {
                 gamingSwitch.isChecked = gaming
                 syncingGamingSwitch = false
             }
-            optimizeButton.text = L10n.t(
-                if (Engine.gamingOptimizing) {
-                    "Cancel Optimize"
-                } else {
-                    "Optimize WARP road"
-                },
-            )
-            optimizeButton.contentDescription = optimizeButton.text
             val quality = Engine.gamingQuality
             val status = when {
-                Engine.gamingOptimizeStatus.isNotEmpty() ->
-                    Engine.gamingOptimizeStatus
+                Engine.gamingSearchStatus.isNotEmpty() ->
+                    Engine.gamingSearchStatus
                 quality != null -> {
                     val q = quality.quality
                     "WARP UDP quality ${q.word.name.lowercase()}: " +
@@ -13618,33 +13589,20 @@ class MainActivity : Activity() {
         val session = SheetSession(DesignTokens.Component.SheetDefaultFraction, DesignTokens.Component.SheetFullscreenFraction)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(sheetTitle("Session steps"))
-        // The live actual entry is the first rectangle in
+        // Established entry endpoints are rectangles in
         // the same list as the steps, never a subtitle
-        // under the title: protocol, IP and port as Engine
-        // reports them, hidden while no entry stands.
-        // updateOpenHistorySheet keeps it current on the
-        // refresh cadence. The steps keep their own nested
-        // list below it, so the window and auto-scroll
-        // logic counts step rows only.
-        val entryText = TextView(this).apply {
-            gravity = Gravity.START
-            // App direction and view-start alignment:
-            // in Persian the rectangle reads right to
-            // left like every step row, icon at the
-            // logical start and the Latin protocol, IP
-            // and port right-aligned as one LRI isolate
-            // that never reverses internally (device
-            // screenshot 2026-12-28). Other languages
-            // keep the left-aligned reading.
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            textSize = DesignTokens.Type.Detail
-            typeface = rajdhaniSemiBold
-            setTextColor(palette.onSurface)
-            setLineSpacing(0f, 1.2f)
-            setPaddingRelative(dp(DesignTokens.Space.S1), 0, 0, 0)
+        // under the title and never shown at connecting
+        // start: Engine publishes one only when an entry
+        // connection is actually made and proven, and
+        // every later established entry change appends a
+        // new rectangle below the previous ones in
+        // chronological order, latest last and current.
+        // Failed attempts publish nothing. The steps keep
+        // their own nested list below, so the window and
+        // auto-scroll logic counts step rows only.
+        val entryList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        val entryRow = buildHistoryEntryRow(entryText)
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // Bottom reserve for the last row: the sheet's own bottom
@@ -13657,15 +13615,15 @@ class MainActivity : Activity() {
         }
         val listed = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(entryRow)
+            addView(entryList)
             addView(list)
         }
         content.addView(listed)
         historySession = session
         historyList = list
-        historyEntryRow = entryRow
-        historyEntryText = entryText
-        renderHistoryEntryLine(entryRow, entryText)
+        historyEntryList = entryList
+        historyEntryRendered = emptyList()
+        renderHistoryEntryLines()
         historyRendered = emptyList()
         // Registered before show: a failed show fires dismissal
         // bookkeeping at once, and a callback added after it
@@ -13675,8 +13633,8 @@ class MainActivity : Activity() {
             if (historySession === session) {
                 historySession = null
                 historyList = null
-                historyEntryRow = null
-                historyEntryText = null
+                historyEntryList = null
+                historyEntryRendered = emptyList()
                 historyScroll = null
                 historyRendered = emptyList()
                 resetHistoryAutoScrollState()
@@ -14125,41 +14083,54 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Keeps the entry rectangle on the entry carrying
-     * traffic now, straight from Engine, and hides the
-     * whole rectangle while Engine reports none. Returns
-     * whether the rectangle appeared or vanished, so a
-     * pinned reader can be followed to the newest step
-     * after the list height changes.
+     * Renders every established entry rectangle Engine
+     * has published this session, chronological, latest
+     * last. Nothing renders at connecting start because
+     * Engine publishes only on proven standing entry.
+     * Returns whether the list changed, so a pinned
+     * reader can be followed after the height changes;
+     * an unpinned reader is never yanked.
      */
-    private fun renderHistoryEntryLine(row: View, text: TextView): Boolean {
-        val line = Engine.entryStatusText()?.takeIf { it.isNotBlank() }
-        val wasVisible = row.visibility == View.VISIBLE
-        if (line == null) {
-            setVisibilityIfChanged(row, View.GONE)
-            return wasVisible
+    private fun renderHistoryEntryLines(): Boolean {
+        val container = historyEntryList ?: return false
+        val records = Engine.entryEndpointHistory
+        if (records == historyEntryRendered) return false
+        container.removeAllViews()
+        for (record in records) {
+            val text = TextView(this).apply {
+                gravity = Gravity.START
+                // App direction and view-start alignment:
+                // in Persian the rectangle reads right to
+                // left like every step row, icon at the
+                // logical start and the Latin protocol, IP
+                // and port right-aligned as one LRI isolate
+                // that never reverses internally. Other
+                // languages keep the left-aligned reading.
+                textDirection = appTextDirection()
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                textSize = DesignTokens.Type.Detail
+                typeface = rajdhaniSemiBold
+                setTextColor(palette.onSurface)
+                setLineSpacing(0f, 1.2f)
+                setPaddingRelative(dp(DesignTokens.Space.S1), 0, 0, 0)
+                this.text = "${BidiPolicy.LRI}${record.text}${BidiPolicy.PDI}"
+            }
+            val row = buildHistoryEntryRow(text)
+            row.visibility = View.VISIBLE
+            container.addView(row)
         }
-        setRawTextIfChanged(text, "${BidiPolicy.LRI}$line${BidiPolicy.PDI}")
-        setVisibilityIfChanged(row, View.VISIBLE)
-        return !wasVisible
+        historyEntryRendered = records
+        return true
     }
 
     private fun updateOpenHistorySheet() {
         val list = historyList ?: return
         val session = historySession ?: return
         if (session.isDismissed) return
-        // The entry rectangle updates on every pass, steps
-        // or no steps: the entry can change gateway,
-        // protocol or port without a narration step
-        // landing beside it, and a stale rectangle would
-        // name a dead road.
-        val entryRow = historyEntryRow
-        val entryText = historyEntryText
-        val entryToggled = if (entryRow != null && entryText != null) {
-            renderHistoryEntryLine(entryRow, entryText)
-        } else {
-            false
-        }
+        // Endpoint rectangles update on every pass, steps
+        // or no steps: an established entry change can
+        // land without a narration step beside it.
+        val entryToggled = renderHistoryEntryLines()
         val steps = Engine.narrationHistory
         if (steps == historyRendered) {
             // The rectangle appearing or vanishing changes

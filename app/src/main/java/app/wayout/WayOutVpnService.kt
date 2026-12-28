@@ -1413,6 +1413,10 @@ class WayOutVpnService : VpnService() {
             )
             return
         }
+        // Baseline first: the verdict judges deltas inside
+        // the proof window, so local replies and resets
+        // from before serving stood never read as carrying.
+        runCatching { Engine.captureZeptunProofBaseline() }
         try {
             Thread.sleep(BRIDGE_GRACE_MS)
         } catch (e: InterruptedException) {
@@ -2256,19 +2260,9 @@ class WayOutVpnService : VpnService() {
         }
 
     private fun configurePerAppProxy(builder: Builder): Pair<String, Int?>? {
-        // Gaming whole phone: every app enters the TUN
-        // except our own package, whose Aether subprocess
-        // shares the UID and cannot protect its sockets.
-        // The saved split policy is overridden for this
-        // TUN only and never overwritten; the next TUN
-        // after gaming ends reads it exactly as saved.
-        if (Engine.gamingWholePhone(this)) {
-            return if (excludeOwnPackage(builder)) {
-                "gaming-whole-phone" to null
-            } else {
-                null
-            }
-        }
+        // Gaming never touches this shape (user correction
+        // 2026-12-28): the saved split policy applies in
+        // gaming exactly as in normal WARP-only.
         val selected = Engine.perAppSet(this)
         if (!Engine.perAppEnabled(this)) {
             return if (excludeOwnPackage(builder)) "off" to null else null

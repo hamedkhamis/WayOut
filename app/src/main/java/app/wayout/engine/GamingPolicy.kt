@@ -41,8 +41,8 @@ object GamingPolicy {
     const val MAX_NETWORKS = 32
     const val MAX_SCORES_PER_NETWORK = 24
 
-    /** Carriers in Optimize order after standing/preferred. */
-    val OPTIMIZE_CARRIERS = listOf("wg", "h3-stun", "h2")
+    /** Carriers in automatic search order after standing/preferred. */
+    val GAMING_CARRIERS = listOf("wg", "h3-stun", "h2")
 
     enum class QualityWord { GOOD, FAIR, POOR, UNKNOWN }
 
@@ -255,7 +255,7 @@ object GamingPolicy {
             fun decode(text: String): Road? {
                 val parts = text.split("|")
                 if (parts.size != 5) return null
-                if (parts[0] !in OPTIMIZE_CARRIERS) return null
+                if (parts[0] !in GAMING_CARRIERS) return null
                 if (parts[1] !in setOf("both", "v4", "v6")) return null
                 if (!parts[2].matches(Regex("[0-9a-f]{0,16}"))) return null
                 if (!parts[3].matches(Regex("[a-z0-9.\\-]{0,64}"))) return null
@@ -382,7 +382,7 @@ object GamingPolicy {
      * One alternate to explore on the next connect when the
      * freshest score on this network measured poorly: the
      * best other carrier with a fresh score, else the next
-     * Optimize carrier after the poor one. Null when the
+     * gaming carrier after the poor one. Null when the
      * standing evidence keeps its road.
      */
     fun exploreCarrier(
@@ -405,17 +405,19 @@ object GamingPolicy {
                     },
             )
         if (otherBest != null) return otherBest.road.carrier
-        val index = OPTIMIZE_CARRIERS.indexOf(poorCarrier)
-        return OPTIMIZE_CARRIERS[(index + 1).mod(OPTIMIZE_CARRIERS.size)]
+        val index = GAMING_CARRIERS.indexOf(poorCarrier)
+        return GAMING_CARRIERS[(index + 1).mod(GAMING_CARRIERS.size)]
     }
 
     /**
-     * Optimize tournament order: the standing road first,
-     * so a winner already serving needs no restart to be
-     * measured; then the preferred or learned road; then
-     * WireGuard, MASQUE h3, MASQUE h2. Each carrier once.
+     * Automatic search order: the standing road first,
+     * then the preferred or learned road, then WireGuard,
+     * MASQUE h3, MASQUE h2. Each carrier once. The search
+     * itself runs only when the standing road measures
+     * poor or unknown (user ruling 2026-12-28); a good or
+     * fair road is kept with no tournament at all.
      */
-    fun optimizeOrder(
+    fun automaticOrder(
         standingCarrier: String?,
         preferredCarrier: String?,
         learnedCarrier: String?,
@@ -423,14 +425,73 @@ object GamingPolicy {
         val order = ArrayList<String>()
         for (carrier in listOf(
             standingCarrier, preferredCarrier, learnedCarrier,
-        ) + OPTIMIZE_CARRIERS) {
-            if (carrier != null && carrier in OPTIMIZE_CARRIERS &&
+        ) + GAMING_CARRIERS) {
+            if (carrier != null && carrier in GAMING_CARRIERS &&
                 carrier !in order
             ) {
                 order.add(carrier)
             }
         }
         return order
+    }
+
+    /** True only when the standing road earns an alternate search. */
+    fun needsAlternate(quality: Quality): Boolean = !quality.keepsRoad
+
+    /**
+     * Early-stop winner over results in the order they
+     * were tried: the first good or fair road stops the
+     * search, so a keeping alternate is never followed by
+     * more candidate starts beside live traffic. When no
+     * road keeps, the least-bad road with replies stands.
+     * Null when nothing replied at all.
+     */
+    fun automaticWinner(
+        results: List<Pair<String, Quality>>,
+    ): Pair<String, Quality>? =
+        results.firstOrNull { it.second.keepsRoad }
+            ?: results.filter { it.second.replies > 0 }
+                .minWithOrNull { a, b ->
+                    QUALITY_ORDER.compare(a.second, b.second)
+                }
+
+    /**
+     * Automatic search never rewrites the user's preferred
+     * protocol, explicit or automatic. The winner is
+     * learned per network through the score store; an
+     * explicit preference still leads the next connect and
+     * the search only steps in again if it measures poor.
+     */
+    fun rewritesPreferredProtocol(): Boolean = false
+
+    /**
+     * Winner remeasure honesty. The automatic search
+     * measures each alternate once, then remeasures the
+     * winner before celebrating it. A remeasure that ranks
+     * worse than the measurement that won is not dressed
+     * as the same road: it earns one recheck. The recheck
+     * stands only when it still keeps its road or still
+     * beats the poor standing road the search started
+     * from; a confirmed drop out of good/fair, or a road
+     * no better than the standing one, restores the
+     * standing road instead of reporting a winner.
+     * Device log 2026-12-28: fair 16/16 replaced a road,
+     * remeasured 12/16 at 25 percent loss and was still
+     * reported winner with no comparison at all.
+     */
+    fun remeasureNeedsRecheck(
+        measured: Quality,
+        remeasure: Quality,
+    ): Boolean = QUALITY_ORDER.compare(remeasure, measured) > 0
+
+    fun remeasureAcceptable(
+        initial: Quality,
+        measured: Quality,
+        remeasure: Quality,
+    ): Boolean {
+        if (remeasure.replies <= 0) return false
+        if (measured.keepsRoad && !remeasure.keepsRoad) return false
+        return better(remeasure, initial) || remeasure.keepsRoad
     }
 
     // ---------------------------------------------------------- selection and scope meanings
@@ -444,10 +505,6 @@ object GamingPolicy {
     fun gamingAfterSelection(selectedCode: String?, gaming: Boolean): Boolean =
         gaming && selectedCode == "WARP"
 
-    /** Whole-phone scope applies only to a gaming WARP session. */
-    fun wholePhone(gaming: Boolean, warpOnly: Boolean): Boolean =
-        gaming && warpOnly
-
     /**
      * Background silence applies while a gaming WARP
      * session is connecting or connected. Off and failed
@@ -459,4 +516,141 @@ object GamingPolicy {
         phaseName: String,
     ): Boolean =
         gaming && warpOnly && phaseName != "OFF" && phaseName != "FAILED"
+}
+
+/**
+ * Established entry endpoint history, pure and testable.
+ * A rectangle is published only when an entry connection
+ * is actually made and proven standing, never at
+ * connecting start, during attempts or for a failed
+ * candidate. Identity is entry generation plus the
+ * protocol, IP and port text: re-proving the same entry
+ * does not duplicate, a genuinely new entry connection
+ * appends a new rectangle even to the same endpoint,
+ * and earlier rectangles remain in chronological order.
+ * Memory only, bounded by the session history cap.
+ */
+object EntryEndpointHistoryPolicy {
+    data class Record(
+        val entryGeneration: Int,
+        val text: String,
+        val atMs: Long,
+    )
+
+    fun append(
+        history: List<Record>,
+        record: Record,
+        cap: Int,
+    ): List<Record> {
+        if (record.text.isBlank() || cap <= 0) return history
+        val last = history.lastOrNull()
+        if (last != null &&
+            last.entryGeneration == record.entryGeneration &&
+            last.text == record.text
+        ) {
+            return history
+        }
+        return (history + record).takeLast(cap)
+    }
+}
+
+/**
+ * Frozen-counter bridge verdict, pure and testable.
+ * Root of the recurring false switch (device logs
+ * 2026-12-16, 2026-12-19 and latest23 2026-12-28
+ * 23:03 and 23:12 Tehran): active flows alone condemned
+ * Zeptun. Open TCP and UDP flows stay open while idle,
+ * frozen counters are ordinary quiet, and the core probe
+ * bypasses the TUN, so that combination fires after
+ * ordinary traffic then silence in every session.
+ * Active flows are therefore never a leg. Only strong
+ * expected-traffic movement, upstream bytes or published
+ * core totals rising past the standing busy threshold
+ * while bridge counters stand frozen, with fresh flow
+ * before the freeze and the core probe answering, may
+ * signal. Unreadable counters and Hev not running remain
+ * the separate bridge-death road in Engine.
+ */
+object BridgeVerdictPolicy {
+    fun frozenSuspect(
+        frozenFlowFresh: Boolean,
+        upstreamMoved: Boolean,
+        totalsMoved: Boolean,
+        activeFlows: Long,
+        probeOk: Boolean,
+    ): Boolean {
+        // Deliberately unused: open flows prove nothing
+        // about expected traffic. Named in the signature
+        // so tests pin both device-log shapes.
+        @Suppress("UNUSED_VARIABLE") val ignored = activeFlows
+        return frozenFlowFresh && probeOk &&
+            (upstreamMoved || totalsMoved)
+    }
+
+    /** Honest action wording: Hev has no bridge to switch to. */
+    fun narration(bridgeIsHev: Boolean): String =
+        if (bridgeIsHev) {
+            "Bridge stalled"
+        } else {
+            "Bridge stalled, switching bridge"
+        }
+
+    /**
+     * Zeptun carrying proof from counter deltas since a
+     * serving-ready baseline, never cumulative counters.
+     * Device log 2026-12-28 23:11 Tehran: packets to apps
+     * 73, TCP opened 29, closed 29, reset 29, failed 29,
+     * upstream bytes zero, and the verdict read carrying
+     * because any packet back to apps counted. Those were
+     * local replies and resets from the kill-switch TUN
+     * window before serving stood. Local packets to apps
+     * therefore prove nothing here: carrying needs
+     * upstream bytes moving toward the core, or a TCP open
+     * that did not fail, inside the proof window. Idle,
+     * no packets from apps in the window, is not death.
+     * Unreadable counters judge nothing and read carrying,
+     * the standing safe road.
+     */
+    data class ZeptunCounters(
+        val fromAppsPackets: Long,
+        val toAppsPackets: Long,
+        val tcpOpened: Long,
+        val tcpFailed: Long,
+        val upstreamRxBytes: Long,
+        val upstreamTxBytes: Long,
+    )
+
+    fun zeptunCarryingSince(
+        baseline: ZeptunCounters,
+        now: ZeptunCounters,
+    ): Boolean {
+        if (baseline.fromAppsPackets < 0L || now.fromAppsPackets < 0L) {
+            return true
+        }
+        val fromApps = now.fromAppsPackets - baseline.fromAppsPackets
+        if (fromApps <= 0L) return true
+        val upstream = (now.upstreamRxBytes - baseline.upstreamRxBytes) +
+            (now.upstreamTxBytes - baseline.upstreamTxBytes)
+        if (upstream > 0L) return true
+        val opened = now.tcpOpened - baseline.tcpOpened
+        val failed = now.tcpFailed - baseline.tcpFailed
+        return opened > failed
+    }
+
+    /**
+     * Totals leg bound to one bridge and one freeze
+     * window: published core totals rising past the busy
+     * threshold count only when the baseline was taken on
+     * the bridge standing now. A baseline from the other
+     * bridge is stale evidence from a different window
+     * and must never narrate or signal against this one.
+     */
+    fun totalsMovedLeg(
+        baselineBridgeIsHev: Boolean?,
+        bridgeIsHev: Boolean,
+        totalsDeltaBytes: Long,
+        busyThresholdBytes: Long,
+    ): Boolean =
+        baselineBridgeIsHev == bridgeIsHev &&
+            totalsDeltaBytes > busyThresholdBytes
 }
