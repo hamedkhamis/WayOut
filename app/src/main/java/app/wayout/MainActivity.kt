@@ -630,6 +630,35 @@ class MainActivity : Activity() {
         window.attributes = attrs
     }
 
+    /**
+     * Every full-window menu dialog is edge to edge, the
+     * same road the activity window takes. A Dialog is
+     * not edge to edge by default: without this its decor
+     * insets the content root between the system bars,
+     * while every sheet and panel height, margin and
+     * inset calculation in this file assumes the root is
+     * the whole window. The scrim then stops short of
+     * the header and footer strips, which stay bright
+     * over a docked sheet, and the sheet top and title
+     * clip against the inset root instead of docking
+     * under the status bar (device video 2026-12-28,
+     * latest24: Session steps title clipped at the top,
+     * WayOut header and Made with love footer bleeding
+     * through a fullscreen sheet). The insets listeners
+     * on each root already move the bars inside as
+     * padding, margins and end padding, so nothing is
+     * counted twice once the root is the window. The
+     * navigation contrast scrim goes off with it, the
+     * activity road, or the platform paints its own
+     * band over the sheet bottom.
+     */
+    private fun applyDialogEdgeToEdge(window: android.view.Window) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+        }
+    }
+
     /** Assign text only on change: refresh runs on a cadence and unchanged text must not relayout. */
     private fun setTextIfChanged(view: TextView, text: String) {
         val shown = L10n.t(text)
@@ -4983,6 +5012,10 @@ class MainActivity : Activity() {
                 ),
             )
             dialog = Dialog(this@MainActivity)
+            // Edge to edge before content: the root is the
+            // whole window, scrim over header and footer
+            // strips included (applyDialogEdgeToEdge).
+            dialog.window?.let { applyDialogEdgeToEdge(it) }
             localeTextDirection(root)
             dialog.setContentView(root)
             // No platform window animation beside our
@@ -6557,6 +6590,10 @@ class MainActivity : Activity() {
                 ),
             )
             dialog = Dialog(this@MainActivity)
+            // Edge to edge before content: the root is the
+            // whole window, scrim over header and footer
+            // strips included (applyDialogEdgeToEdge).
+            dialog.window?.let { applyDialogEdgeToEdge(it) }
             localeTextDirection(root)
             dialog.setContentView(root)
             // No platform window animation beside our

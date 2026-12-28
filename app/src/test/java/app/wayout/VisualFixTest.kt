@@ -280,6 +280,19 @@ class VisualFixTest {
         // sheet twice overlapping (device video
         // 2026-12-28).
         assertTrue(main.split("setWindowAnimations(0)").size == 3)
+        // Every full-window menu dialog is edge to edge
+        // (device video 2026-12-28, latest24): a Dialog
+        // decor fits system windows by default, insetting
+        // the scrim and sheet root between the bars while
+        // sheet math assumes the whole window, so the
+        // header and footer strips bled bright over a
+        // docked sheet and its title clipped. Both dialog
+        // sessions take the one helper before content,
+        // the activity road, navigation contrast off.
+        assertTrue(main.split("applyDialogEdgeToEdge(it)").size == 3)
+        assertTrue(main.contains("private fun applyDialogEdgeToEdge(window: android.view.Window)"))
+        assertTrue(main.split("setDecorFitsSystemWindows(window, false)").size == 3)
+        assertTrue(main.split("isNavigationBarContrastEnforced = false").size == 4)
         // No bottom dam (user order 2026-12-25, remove
         // it completely): gesture insets never fold into
         // layout padding, the navigation bar is
