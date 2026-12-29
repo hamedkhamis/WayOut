@@ -412,11 +412,7 @@ class GamingModeTest {
         assertTrue(entry.contains("switchRow(\"Gaming mode\""))
         assertFalse(entry.contains("Optimize WARP road"))
         assertFalse(entry.contains("Cancel Optimize"))
-        assertTrue(
-            entry.contains(
-                "automatically only when it measures poor",
-            ),
-        )
+        assertTrue(entry.contains("automatically only when it measures poor"))
         assertTrue(entry.contains("WARP UDP quality"))
         // No split tunneling sentence in the explanation:
         // preserving saved split settings is default

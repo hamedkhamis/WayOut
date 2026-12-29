@@ -11930,9 +11930,8 @@ class MainActivity : Activity() {
             text = L10n.t(
                 "Traffic goes through WARP alone. " +
                     "Background refreshes wait. The road is " +
-                    "measured with UDP, and a better protocol " +
-                    "is tried automatically only when it " +
-                    "measures poor.",
+                    "measured with UDP, and a better protocol is tried " +
+                    "automatically only when it measures poor.",
             )
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
