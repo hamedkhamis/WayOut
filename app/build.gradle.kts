@@ -60,7 +60,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.wayout"
+        applicationId = "app.wayout.lan"
         // Android 10 floor, set by the bundled cores, not by
         // the Kotlin code: the Aether, AndroidLibXrayLite
         // (libgojni.so) and Zeptun native libraries carry
