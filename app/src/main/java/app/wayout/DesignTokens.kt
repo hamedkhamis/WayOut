@@ -225,30 +225,8 @@ object DesignTokens {
         connectedColor = primary,
     )
 
-    /** The seed scheme (API < 31, or dynamic resolution failed). M3 tone assignments. */
-    fun palette(dark: Boolean): Palette = if (dark) {
-        paletteOf(
-            primary = Seed.P80, onPrimary = Seed.P20,
-            primaryContainer = Seed.P30, onPrimaryContainer = Seed.P90,
-            secondaryContainer = Seed.S30, onSecondaryContainer = Seed.S90,
-            surface = Seed.N6, surfaceContainerLow = Seed.N10,
-            surfaceContainer = Seed.N12, surfaceContainerHigh = Seed.N17,
-            onSurface = Seed.N90, onSurfaceVariant = Seed.NV80,
-            outline = Seed.NV60, outlineVariant = Seed.NV30,
-            dark = true,
-        )
-    } else {
-        paletteOf(
-            primary = Seed.P40, onPrimary = Seed.P100,
-            primaryContainer = Seed.P90, onPrimaryContainer = Seed.P10,
-            secondaryContainer = Seed.S90, onSecondaryContainer = Seed.S10,
-            surface = Seed.N98, surfaceContainerLow = Seed.N96,
-            surfaceContainer = Seed.N94, surfaceContainerHigh = Seed.N92,
-            onSurface = Seed.N10, onSurfaceVariant = Seed.NV30,
-            outline = Seed.NV50, outlineVariant = Seed.NV80,
-            dark = false,
-        )
-    }
+    /** Fallback scheme (API < 31, or dynamic resolution failed): the brand default. */
+    fun palette(dark: Boolean): Palette = if (dark) obsidianPalette() else daylightPalette()
 
 
     // ------------------------------------------------ Asha-class themes
@@ -320,53 +298,51 @@ object DesignTokens {
     )
 
     private fun obsidianPalette(): Palette = paletteOf(
-        primary = 0xFF10E59B.toInt(), onPrimary = 0xFF04140D.toInt(),
-        primaryContainer = stateLayer(0xFF131926.toInt(), 0xFF10E59B.toInt(), 0.12f),
-        onPrimaryContainer = 0xFF10E59B.toInt(),
-        secondaryContainer = 0xFF1B2436.toInt(), onSecondaryContainer = 0xFFF1F5F9.toInt(),
-        surface = 0xFF0B0F17.toInt(), surfaceContainerLow = 0xFF0F141F.toInt(),
-        surfaceContainer = 0xFF131926.toInt(), surfaceContainerHigh = 0xFF1B2436.toInt(),
-        onSurface = 0xFFF1F5F9.toInt(), onSurfaceVariant = 0xFF94A3B8.toInt(),
-        outline = 0xFF475569.toInt(), outlineVariant = 0xFF253247.toInt(),
+        primary = 0xFF7C6CFF.toInt(), onPrimary = 0xFF0B0620.toInt(),
+        primaryContainer = stateLayer(0xFF15132B.toInt(), 0xFF7C6CFF.toInt(), 0.16f),
+        onPrimaryContainer = 0xFFBFB6FF.toInt(),
+        secondaryContainer = 0xFF1A1B36.toInt(), onSecondaryContainer = 0xFFF1F0FA.toInt(),
+        surface = 0xFF0A0A12.toInt(), surfaceContainerLow = 0xFF0E0E19.toInt(),
+        surfaceContainer = 0xFF121222.toInt(), surfaceContainerHigh = 0xFF1A1A30.toInt(),
+        onSurface = 0xFFF1F0FA.toInt(), onSurfaceVariant = 0xFFA5A3C2.toInt(),
+        outline = 0xFF6B688A.toInt(), outlineVariant = 0xFF2C2A47.toInt(),
         dark = true, error = 0xFFF43F5E.toInt(),
-        secondary = 0xFF38BDF8.toInt(), onSecondary = 0xFF04121F.toInt(),
-        tertiary = 0xFFA78BFA.toInt(), onTertiary = 0xFF150A2E.toInt(),
+        secondary = 0xFF4CC9F0.toInt(), onSecondary = 0xFF04141C.toInt(),
+        tertiary = 0xFFFF8FB1.toInt(), onTertiary = 0xFF2A0715.toInt(),
     )
-
     private fun daylightPalette(): Palette = paletteOf(
         // Primary and secondary double as small text on
         // white cards, so they stand at the darker step
-        // that clears 4.5:1 there (5.5 and 5.9), not the
-        // brighter fill-only step that read at 3.8/4.1.
-        primary = 0xFF047857.toInt(), onPrimary = 0xFFFFFFFF.toInt(),
-        primaryContainer = stateLayer(0xFFFFFFFF.toInt(), 0xFF047857.toInt(), 0.12f),
-        onPrimaryContainer = 0xFF047857.toInt(),
-        secondaryContainer = 0xFFE9EFF6.toInt(), onSecondaryContainer = 0xFF0F172A.toInt(),
-        surface = 0xFFF3F6FA.toInt(), surfaceContainerLow = 0xFFFFFFFF.toInt(),
-        surfaceContainer = 0xFFFFFFFF.toInt(), surfaceContainerHigh = 0xFFE9EFF6.toInt(),
-        onSurface = 0xFF0F172A.toInt(), onSurfaceVariant = 0xFF475569.toInt(),
-        outline = 0xFF94A3B8.toInt(), outlineVariant = 0xFFD5E0EC.toInt(),
+        // that clears 4.5:1 there.
+        primary = 0xFF4F46E5.toInt(), onPrimary = 0xFFFFFFFF.toInt(),
+        primaryContainer = stateLayer(0xFFFFFFFF.toInt(), 0xFF4F46E5.toInt(), 0.12f),
+        onPrimaryContainer = 0xFF4F46E5.toInt(),
+        secondaryContainer = 0xFFE8E9F8.toInt(), onSecondaryContainer = 0xFF111127.toInt(),
+        surface = 0xFFF5F6FB.toInt(), surfaceContainerLow = 0xFFFFFFFF.toInt(),
+        surfaceContainer = 0xFFFFFFFF.toInt(), surfaceContainerHigh = 0xFFE8E9F8.toInt(),
+        onSurface = 0xFF111127.toInt(), onSurfaceVariant = 0xFF4B4B6B.toInt(),
+        outline = 0xFF9A99B8.toInt(), outlineVariant = 0xFFD5D5E8.toInt(),
         dark = false, error = 0xFFDC2626.toInt(),
-        secondary = 0xFF0369A1.toInt(), onSecondary = 0xFFFFFFFF.toInt(),
-        tertiary = 0xFF7C3AED.toInt(), onTertiary = 0xFFFFFFFF.toInt(),
+        secondary = 0xFF0891B2.toInt(), onSecondary = 0xFFFFFFFF.toInt(),
+        tertiary = 0xFFBE185D.toInt(), onTertiary = 0xFFFFFFFF.toInt(),
+    )
+    private fun amoledPalette(): Palette = paletteOf(
+        // True black canvas and cards; hairline borders alone
+        // separate cards from the void.
+        primary = 0xFF8B7CFF.toInt(), onPrimary = 0xFF0B0620.toInt(),
+        primaryContainer = stateLayer(0xFF000000.toInt(), 0xFF8B7CFF.toInt(), 0.16f),
+        onPrimaryContainer = 0xFF8B7CFF.toInt(),
+        secondaryContainer = 0xFF0D0C1B.toInt(), onSecondaryContainer = 0xFFFFFFFF.toInt(),
+        surface = 0xFF000000.toInt(), surfaceContainerLow = 0xFF000000.toInt(),
+        surfaceContainer = 0xFF000000.toInt(), surfaceContainerHigh = 0xFF0E0D1B.toInt(),
+        onSurface = 0xFFFFFFFF.toInt(), onSurfaceVariant = 0xFFB8B4D8.toInt(),
+        outline = 0xFF6B6890.toInt(), outlineVariant = 0xFF211F3D.toInt(),
+        dark = true, error = 0xFFFF4D6D.toInt(),
+        secondary = 0xFF4CC9F0.toInt(), onSecondary = 0xFF04141C.toInt(),
+        tertiary = 0xFFFF8FB1.toInt(), onTertiary = 0xFF2A0715.toInt(),
     )
 
-    private fun amoledPalette(): Palette = paletteOf(
-        // True black canvas and cards; the hairline border alone
-        // separates a card from the void. Only raised chips lift
-        // off black, barely.
-        primary = 0xFF00FFA6.toInt(), onPrimary = 0xFF04140D.toInt(),
-        primaryContainer = stateLayer(0xFF000000.toInt(), 0xFF00FFA6.toInt(), 0.12f),
-        onPrimaryContainer = 0xFF00FFA6.toInt(),
-        secondaryContainer = 0xFF0B0F16.toInt(), onSecondaryContainer = 0xFFFFFFFF.toInt(),
-        surface = 0xFF000000.toInt(), surfaceContainerLow = 0xFF000000.toInt(),
-        surfaceContainer = 0xFF000000.toInt(), surfaceContainerHigh = 0xFF0B0F16.toInt(),
-        onSurface = 0xFFFFFFFF.toInt(), onSurfaceVariant = 0xFFB4C5D8.toInt(),
-        outline = 0xFF52667C.toInt(), outlineVariant = 0xFF1E2A3D.toInt(),
-        dark = true, error = 0xFFFF4D6D.toInt(),
-        secondary = 0xFF38BDF8.toInt(), onSecondary = 0xFF04121F.toInt(),
-        tertiary = 0xFFC4B5FD.toInt(), onTertiary = 0xFF150A2E.toInt(),
-    )
+
 
 
     // ---------------------------------------------------- accent themes
@@ -397,7 +373,7 @@ object DesignTokens {
         internal val tertiarySat: Float,
         internal val neutralHue: Float,
     ) {
-        DEFAULT("default", "Default", 160f, 87f, 199f, 89f, 258f, 90f, 222f),
+        DEFAULT("default", "Default", 265f, 85f, 195f, 85f, 320f, 80f, 260f),
         OCEAN("ocean", "Ocean teal", 190f, 90f, 215f, 80f, 160f, 75f, 210f),
         VIOLET("violet", "Violet nebula", 265f, 85f, 320f, 75f, 210f, 85f, 260f),
         SUNSET("sunset", "Sunset copper", 18f, 90f, 350f, 80f, 42f, 95f, 25f),
