@@ -244,6 +244,74 @@ object Subscriptions {
     }
 
     /**
+     * Recommended extra sources added by this fork's build.
+     *
+     * One-time seed, stored as ordinary URL subscriptions with
+     * auto update on and an empty cache: the primary Collector
+     * list is untouched and still serves the first connect at
+     * full speed, while these are fetched through the tunnel in
+     * the background after connect (the existing auto-update
+     * sweep). A successful refresh fills the cache and its
+     * configs join Automatic, deduped by raw link like any
+     * subscription; the user can switch auto update off or
+     * remove an entry at any time, and a removed entry never
+     * comes back because the seed runs once.
+     */
+    fun seedRecommendedSources(context: Context) {
+        val prefs = context.getSharedPreferences("wayout_extra_sources", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("seeded_v1", false)) return
+        synchronized(lock) {
+            ensureLoaded(context)
+            var changed = false
+            for ((name, url) in RECOMMENDED_SOURCES) {
+                if (entries.size >= MAX_ENTRIES) break
+                if (entries.any { it.kind == Kind.SUB && it.url == url }) continue
+                entries.add(
+                    Stored(
+                        id = UUID.randomUUID().toString(),
+                        kind = Kind.SUB,
+                        name = name,
+                        url = url,
+                        raw = null,
+                        configs = emptyList(),
+                        fetchedAt = 0L,
+                        addedAt = System.currentTimeMillis(),
+                        autoUpdate = true,
+                        updateIntervalMinutes = DEFAULT_UPDATE_INTERVAL_MINUTES,
+                    ),
+                )
+                changed = true
+            }
+            if (changed) {
+                bumpVersion()
+                if (!persist(context)) {
+                    LivingLog.log("SUB", "recommended sources not saved, seed skipped")
+                    return
+                }
+            }
+            prefs.edit().putBoolean("seeded_v1", true).apply()
+            if (changed) {
+                LivingLog.log(
+                    "SUB", "recommended background sources seeded",
+                    mapOf("count" to RECOMMENDED_SOURCES.size.toString()),
+                )
+            }
+        }
+    }
+
+    /** Extra background sources: fast/curated first, primary list untouched. */
+    internal val RECOMMENDED_SOURCES: List<Pair<String, String>> = listOf(
+        "Extra: Raydikal FAST" to
+            "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/fast/configs.txt",
+        "Extra: V2rayCollector Mix" to
+            "https://raw.githubusercontent.com/MhdiTaheri/V2rayCollector/main/sub/mix",
+        "Extra: ShadowsocksAggregator" to
+            "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/sub/sub_merge.txt",
+        "Extra: DukeMehdi Lite" to
+            "https://raw.githubusercontent.com/DukeMehdi/FreeList-V2ray-Configs/main/Configs/Lite-DukeMehdi-Configs.txt",
+    )
+
+    /**
      * Add whatever the user pasted, PattNG importBatchConfig's road:
      * subscription URLs become subscriptions fetched at once, config
      * lines become one single config or one pasted subscription list,
