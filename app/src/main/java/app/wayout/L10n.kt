@@ -888,6 +888,19 @@ object L10n {
     // table in the same change, written naturally in each
     // language, or the completeness test fails the build.
     private val FA: Map<String, String> = mapOf(
+        "Config sources" to "منابع کانفیگ",
+        "Add or remove config sources. The built-in primary list is always used first. Extra sources are fetched in the background after connecting and their configs are deduplicated automatically." to "منابع کانفیگ را اضافه یا حذف کنید. لیست اصلی داخلی همیشه اول استفاده می‌شود. منابع اضافی بعد از اتصال در پس‌زمینه دریافت می‌شوند و کانفیگ‌هایشان خودکار بدون تکرار نگه داشته می‌شوند.",
+        "Manage config sources" to "مدیریت منابع کانفیگ",
+        "Pause" to "توقف موقت",
+        "Pause for 15 minutes" to "توقف برای ۱۵ دقیقه",
+        "Pause for 30 minutes" to "توقف برای ۳۰ دقیقه",
+        "Pause for 1 hour" to "توقف برای ۱ ساعت",
+        "Pause for 2 hours" to "توقف برای ۲ ساعت",
+        "Paused for 15 minutes. Reconnecting automatically." to "برای ۱۵ دقیقه متوقف شد. به‌صورت خودکار دوباره وصل می‌شود.",
+        "Paused for 30 minutes. Reconnecting automatically." to "برای ۳۰ دقیقه متوقف شد. به‌صورت خودکار دوباره وصل می‌شود.",
+        "Paused for 1 hour. Reconnecting automatically." to "برای ۱ ساعت متوقف شد. به‌صورت خودکار دوباره وصل می‌شود.",
+        "Paused for 2 hours. Reconnecting automatically." to "برای ۲ ساعت متوقف شد. به‌صورت خودکار دوباره وصل می‌شود.",
+        "Pause finished. Reconnecting." to "توقف موقت تمام شد. در حال اتصال دوباره.",
         // Main screen
         "SEAMLESS CONNECTION" to "اتصال بی‌وقفه",
         "Connect" to "اتصال",
@@ -1535,6 +1548,19 @@ object L10n {
     )
 
     private val ZH: Map<String, String> = mapOf(
+        "Config sources" to "配置来源",
+        "Add or remove config sources. The built-in primary list is always used first. Extra sources are fetched in the background after connecting and their configs are deduplicated automatically." to "添加或移除配置来源。内置主列表始终优先使用。额外来源会在连接后在后台获取，其配置会自动去重。",
+        "Manage config sources" to "管理配置来源",
+        "Pause" to "暂停",
+        "Pause for 15 minutes" to "暂停 15 分钟",
+        "Pause for 30 minutes" to "暂停 30 分钟",
+        "Pause for 1 hour" to "暂停 1 小时",
+        "Pause for 2 hours" to "暂停 2 小时",
+        "Paused for 15 minutes. Reconnecting automatically." to "已暂停 15 分钟，将自动重新连接。",
+        "Paused for 30 minutes. Reconnecting automatically." to "已暂停 30 分钟，将自动重新连接。",
+        "Paused for 1 hour. Reconnecting automatically." to "已暂停 1 小时，将自动重新连接。",
+        "Paused for 2 hours. Reconnecting automatically." to "已暂停 2 小时，将自动重新连接。",
+        "Pause finished. Reconnecting." to "暂停结束，正在重新连接。",
         "SEAMLESS CONNECTION" to "无缝连接",
         "Connect" to "连接",
         "Disconnect" to "断开",
@@ -2106,6 +2132,19 @@ object L10n {
         "List fetch failed, retrying" to "列表获取失败，正在重试",
     )
     private val RU: Map<String, String> = mapOf(
+        "Config sources" to "Источники конфигураций",
+        "Add or remove config sources. The built-in primary list is always used first. Extra sources are fetched in the background after connecting and their configs are deduplicated automatically." to "Добавляйте или удаляйте источники конфигураций. Встроенный основной список всегда используется первым. Дополнительные источники загружаются в фоне после подключения, их конфигурации автоматически очищаются от дублей.",
+        "Manage config sources" to "Управление источниками конфигураций",
+        "Pause" to "Пауза",
+        "Pause for 15 minutes" to "Пауза на 15 минут",
+        "Pause for 30 minutes" to "Пауза на 30 минут",
+        "Pause for 1 hour" to "Пауза на 1 час",
+        "Pause for 2 hours" to "Пауза на 2 часа",
+        "Paused for 15 minutes. Reconnecting automatically." to "Пауза на 15 минут. Автоматическое переподключение.",
+        "Paused for 30 minutes. Reconnecting automatically." to "Пауза на 30 минут. Автоматическое переподключение.",
+        "Paused for 1 hour. Reconnecting automatically." to "Пауза на 1 час. Автоматическое переподключение.",
+        "Paused for 2 hours. Reconnecting automatically." to "Пауза на 2 часа. Автоматическое переподключение.",
+        "Pause finished. Reconnecting." to "Пауза окончена. Переподключение.",
         "SEAMLESS CONNECTION" to "БЕСШОВНОЕ ПОДКЛЮЧЕНИЕ",
         "Connect" to "Подключить",
         "Disconnect" to "Отключить",
