@@ -383,8 +383,10 @@ class GamingModeTest {
         assertTrue(proxyOrSplit.contains("Engine.perAppEnabled(context)"))
 
         // No stale whole-phone gaming wording in any
-        // language table; the explanation states the saved
-        // split policy applies exactly, in all three.
+        // language table, and no split tunneling sentence
+        // in the explanation in any language: preserving
+        // saved split settings is default behavior
+        // (Arman, 2026-12-29).
         val l10n = source("L10n.kt")
         assertFalse(l10n.contains("Whole phone traffic goes through WARP"))
         assertFalse(l10n.contains("whole phone applies on next connection"))
@@ -392,8 +394,11 @@ class GamingModeTest {
             l10n.contains("split tunneling returns on next connection"),
         )
         val explanation = "Traffic goes through WARP alone. " +
-            "Your split tunneling settings apply exactly as saved."
+            "Background refreshes wait. The road is measured " +
+            "with UDP, and a better protocol is tried " +
+            "automatically only when it measures poor."
         assertTrue(l10n.split(explanation).size - 1 >= 3)
+        assertFalse(l10n.contains("Your split tunneling settings"))
         for (key in listOf("Gaming mode on", "Gaming mode off")) {
             assertTrue(key, l10n.split("\"$key\"").size - 1 >= 3)
         }
@@ -413,9 +418,12 @@ class GamingModeTest {
             ),
         )
         assertTrue(entry.contains("WARP UDP quality"))
-        // Explanation states saved split settings apply
-        // exactly; no whole-phone gaming claim stands.
-        assertTrue(entry.contains("tunneling settings apply exactly as saved"))
+        // No split tunneling sentence in the explanation:
+        // preserving saved split settings is default
+        // behavior, and a removed override takes its
+        // explanation with it (Arman, 2026-12-29). No
+        // whole-phone gaming claim stands either.
+        assertFalse(entry.contains("tunneling settings apply exactly as saved"))
         assertFalse(entry.contains("Whole phone traffic"))
         // Founded selector road only; no new check slot and
         // no hand-rolled Latin label in the gaming block.

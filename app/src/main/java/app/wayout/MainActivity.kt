@@ -259,8 +259,112 @@ class MainActivity : Activity() {
     private fun appTextDirection(): Int =
         if (L10n.isFa) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
 
+    private fun appLayoutDirection(): Int =
+        if (L10n.isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+
+    /**
+     * Every window root pins layout direction beside text
+     * direction, from the app language alone. Text
+     * direction alone left the layout direction to the
+     * dialog decor and the phone locale: start gravity,
+     * view-start alignment, relative padding and row order
+     * then resolved against a direction the app never
+     * chose, and the WARP-only explanation and its
+     * preferred-protocol label stood left aligned in
+     * Persian while the protocol rows beside them stood
+     * right (device screenshot 2026-12-29). One call per
+     * window root, main, sheets and center panels, and
+     * every child inherits the app direction.
+     */
     private fun localeTextDirection(root: View) {
+        root.layoutDirection = appLayoutDirection()
         root.textDirection = appTextDirection()
+    }
+
+    /**
+     * The one text alignment road. Every label, paragraph,
+     * heading, row title, subtitle, value, status line,
+     * explanation, empty state, button and field is built
+     * through one of these four, never a hand-rolled
+     * gravity, text direction and alignment trio: the trio
+     * was copied to some surfaces and missed on others,
+     * and view-start alignment resolves against the
+     * view's layout direction, which a GONE expansion
+     * body measured before its window stood could carry
+     * unresolved. Text-start alignment resolves against
+     * the pinned paragraph direction instead: Persian
+     * right, English, Chinese and Russian left, a Latin
+     * label like MASQUE h2 at the same logical start as
+     * the Persian beside it, whatever the ancestry, the
+     * measure timing or the phone locale. Layout
+     * direction is pinned on the view itself too, so
+     * relative padding and compound drawables agree.
+     * Centered surfaces stay centered through
+     * centerAligned. Technical LTR islands, addresses,
+     * manual rule syntax, the traffic counters, keep
+     * physical left through ltrAligned, named at the
+     * call site. A new text surface that skips this road
+     * fails the audit test, not Arman's eyes.
+     */
+    private fun TextView.startAligned(
+        vertical: Int = Gravity.TOP,
+    ): TextView = apply {
+        layoutDirection = appLayoutDirection()
+        textDirection = appTextDirection()
+        textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+        gravity = Gravity.START or vertical
+    }
+
+    private fun TextView.endAligned(
+        vertical: Int = Gravity.TOP,
+    ): TextView = apply {
+        layoutDirection = appLayoutDirection()
+        textDirection = appTextDirection()
+        textAlignment = View.TEXT_ALIGNMENT_TEXT_END
+        gravity = Gravity.END or vertical
+    }
+
+    private fun TextView.centerAligned(
+        vertical: Int = Gravity.CENTER_VERTICAL,
+    ): TextView = apply {
+        layoutDirection = appLayoutDirection()
+        textDirection = appTextDirection()
+        textAlignment = View.TEXT_ALIGNMENT_CENTER
+        gravity = Gravity.CENTER_HORIZONTAL or vertical
+    }
+
+    private fun TextView.ltrAligned(
+        vertical: Int = Gravity.TOP,
+    ): TextView = apply {
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        textDirection = View.TEXT_DIRECTION_LTR
+        textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+        gravity = Gravity.LEFT or vertical
+    }
+
+    /**
+     * Latin technical data at the logical start: a package
+     * name, host or clock time reads left to right inside
+     * itself and stands at the right in Persian, the left
+     * elsewhere, beside the label it belongs to. Layout
+     * direction is pinned on the view, so view-start
+     * resolves against the app language alone.
+     */
+    private fun TextView.startAlignedLtr(
+        vertical: Int = Gravity.TOP,
+    ): TextView = apply {
+        layoutDirection = appLayoutDirection()
+        textDirection = View.TEXT_DIRECTION_LTR
+        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        gravity = Gravity.START or vertical
+    }
+
+    /** Centered Latin technical data: an address, a share URI, a version chip. */
+    private fun TextView.centerAlignedLtr(): TextView = apply {
+        layoutDirection = appLayoutDirection()
+        textDirection = View.TEXT_DIRECTION_LTR
+        textAlignment = View.TEXT_ALIGNMENT_CENTER
+        gravity = Gravity.CENTER
     }
     private var darkMode: Boolean = false
     private lateinit var heroKey: HeroKeyView
@@ -1312,12 +1416,11 @@ class MainActivity : Activity() {
         // form and large font scale included. Tracking
         // stays; the size gives, not the words.
         titleColumn.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = "WayOut"
                 textSize = ts(DesignTokens.Type.Wordmark)
                 typeface = wordmarkFont
                 letterSpacing = DesignTokens.Type.WordmarkSpacing
-                gravity = Gravity.START
                 setTextColor(palette.onSurface)
                 setLineSpacing(0f, 1.15f)
                 fitText(ts(DesignTokens.Type.Wordmark))
@@ -1328,9 +1431,8 @@ class MainActivity : Activity() {
             ),
         )
         titleColumn.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = L10n.t("SEAMLESS CONNECTION")
-                gravity = Gravity.START
                 textSize = ts(DesignTokens.Type.Label)
                 letterSpacing = if (L10n.language == L10n.ENGLISH) 0.18f else 0f
                 setTextColor(palette.onSurfaceVariant)
@@ -1555,9 +1657,8 @@ class MainActivity : Activity() {
         // entry events. One line in the row; a long caption
         // autosizes toward the floor before it may
         // ellipsize, and never pushes the button off.
-        statusView = TextView(this).apply {
+        statusView = TextView(this).centerAligned().apply {
             textSize = ts(DesignTokens.Type.Detail)
-            gravity = Gravity.CENTER
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.2f)
             fitText(ts(DesignTokens.Type.Detail))
@@ -1583,7 +1684,7 @@ class MainActivity : Activity() {
         // Next exit: an M3 tonal button, secondaryContainer fill,
         // onSecondaryContainer text, full-round shape, sized to the
         // status pill so the row is one height throughout.
-        nextExitButton = Button(this).apply {
+        nextExitButton = Button(this).centerAligned().apply {
             text = L10n.t("Next exit")
             textSize = ts(DesignTokens.Type.Detail)
             // Capped share of the row plus autosize: a long
@@ -1675,10 +1776,9 @@ class MainActivity : Activity() {
             setHapticClickListener { askNotificationsAgain() }
         }
         notifNote.addView(
-            TextView(this).apply {
+            TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
                 text = L10n.t("Notifications are off, so the persistent notification cannot show. Tap to allow.")
                 textSize = ts(DesignTokens.Type.Small)
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setTextColor(palette.onSurfaceVariant)
                 setLineSpacing(0f, 1.25f)
             },
@@ -1750,12 +1850,11 @@ class MainActivity : Activity() {
             )
         }
         statusCard.contentDescription = L10n.t("Connection status. Tap for full IP information.")
-        line1View = TextView(this).apply {
+        line1View = TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
             // Start-aligned: in Persian the country name sits
             // at the right and its flag emoji, first in the
             // string, stands right of the name under the RTL
             // paragraph direction.
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
             textSize = ts(DesignTokens.Type.Status)
             fitText(ts(DesignTokens.Type.Status))
             typeface = rajdhaniBold
@@ -1835,8 +1934,7 @@ class MainActivity : Activity() {
             liveDot,
             LinearLayout.LayoutParams(layoutDp(8), layoutDp(8)).apply { marginEnd = layoutDp(8) },
         )
-        line2View = TextView(this).apply {
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        line2View = TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
             textSize = ts(DesignTokens.Type.Detail)
             fitText(ts(DesignTokens.Type.Detail))
             setTextColor(palette.onSurfaceVariant)
@@ -1857,8 +1955,7 @@ class MainActivity : Activity() {
         // chip consumes its click. Its height rides the
         // line 2 tier plus a small pad, so no fit tier grows
         // a new row.
-        pingChip = TextView(this).apply {
-            gravity = Gravity.CENTER
+        pingChip = TextView(this).centerAligned().apply {
             textSize = ts(DesignTokens.Type.Detail)
             fitText(ts(DesignTokens.Type.Detail))
             typeface = rajdhaniBold
@@ -1913,8 +2010,7 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        percentView = TextView(this).apply {
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        percentView = TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
             textSize = ts(DesignTokens.Type.Detail)
             // Fixed floor from the widest percent form so
             // the gauge beside it never jitters as digits
@@ -1925,8 +2021,7 @@ class MainActivity : Activity() {
             runCatching { fontFeatureSettings = "tnum" }
         }
         line3Row.addView(percentView)
-        levelView = TextView(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
+        levelView = TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
             textSize = ts(DesignTokens.Type.Detail)
             fitText(ts(DesignTokens.Type.Detail))
             setTextColor(palette.onSurfaceVariant)
@@ -2003,14 +2098,13 @@ class MainActivity : Activity() {
                 setPaddingRelative(layoutDp(6), layoutDp(8), layoutDp(12), layoutDp(8))
             }
             val wordHolder = FrameLayout(this)
-            wordHolder.addView(TextView(this).apply {
+            wordHolder.addView(TextView(this).centerAligned().apply {
                 text = L10n.t(word)
                 textSize = ts(DesignTokens.Type.Label + 1f)
                 // Fixed holder, every language: the word
                 // autosizes inside it instead of clipping
                 // at the holder edge.
                 fitText(ts(DesignTokens.Type.Label + 1f))
-                gravity = Gravity.CENTER
                 typeface = rajdhaniBold
                 letterSpacing = if (L10n.language == L10n.ENGLISH) 0.22f else 0f
                 setTextColor(wordColor)
@@ -2051,7 +2145,7 @@ class MainActivity : Activity() {
                     // English unit.
                     layoutDirection = View.LAYOUT_DIRECTION_LTR
                 }
-                row.addView(TextView(this).apply {
+                row.addView(TextView(this).startAligned().apply {
                     text = sign
                     textSize = ts(DesignTokens.Type.Status + 2f)
                     maxLines = 1
@@ -2059,14 +2153,12 @@ class MainActivity : Activity() {
                     setTextColor(color)
                     neonShadow(6, color, 150, 70)
                 })
-                val value = TextView(this).apply {
+                val value = TextView(this).ltrAligned(Gravity.CENTER_VERTICAL).apply {
                     text = "0 B"
                     // Counter paragraph is LTR in both
                     // languages so the visual order is sign,
                     // Persian number, English unit, never
                     // bidi-reordered (user order 2026-12-13).
-                    textDirection = View.TEXT_DIRECTION_LTR
-                    gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
                     textSize = ts(DesignTokens.Type.Status + 2f)
                     fitText(ts(DesignTokens.Type.Status + 2f))
                     typeface = rajdhaniBold
@@ -2208,9 +2300,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
         countryTexts.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = L10n.t("EXIT COUNTRY")
-                gravity = Gravity.START
                 textSize = ts(DesignTokens.Type.Label)
                 fitText(ts(DesignTokens.Type.Label))
                 typeface = rajdhaniBold
@@ -2221,8 +2312,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        countryValueView = TextView(this).apply {
-            gravity = Gravity.START
+        countryValueView = TextView(this).startAligned().apply {
             textSize = ts(DesignTokens.Type.Body)
             fitText(ts(DesignTokens.Type.Body))
             setTextColor(countryPalette.onSurface)
@@ -2267,12 +2357,9 @@ class MainActivity : Activity() {
                 View.LAYOUT_DIRECTION_LTR
             }
         }
-        val footerLabel = TextView(this).apply {
+        val footerLabel = TextView(this).centerAligned().apply {
             text = footerText
             textSize = ts(DesignTokens.Type.Small)
-            gravity = Gravity.CENTER
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
             maxLines = 2
             ellipsize = null
             typeface = bodyFont
@@ -3642,11 +3729,10 @@ class MainActivity : Activity() {
         private var markerAppliedColor: Int = Int.MIN_VALUE
         private var gradientRtl: Boolean? = null
         private val clipRect = android.graphics.Rect()
+        // App language decides, never the phone locale:
+        // the bar mirrors in Persian alone.
         private val barRtl: Boolean
-            get() = root.layoutDirection == View.LAYOUT_DIRECTION_RTL ||
-                (root.layoutDirection == View.LAYOUT_DIRECTION_INHERIT &&
-                    resources.configuration.layoutDirection ==
-                    View.LAYOUT_DIRECTION_RTL)
+            get() = L10n.isFa
 
         init {
             val h = dp(DesignTokens.Component.BarHeightDp)
@@ -5824,8 +5910,7 @@ class MainActivity : Activity() {
         }
 
         private val rtl: Boolean
-            get() = resources.configuration.layoutDirection ==
-                View.LAYOUT_DIRECTION_RTL
+            get() = L10n.isFa
 
         fun setPage(index: Int, animate: Boolean) {
             if (index !in pages.indices || index == currentPage) return
@@ -6828,7 +6913,7 @@ class MainActivity : Activity() {
                 background = rounded(palette.surfaceContainer, DesignTokens.Radius.Card + 8)
                 setPadding(dp(18), dp(16), dp(18), dp(16))
             }
-            card.addView(TextView(this).apply {
+            card.addView(TextView(this).startAligned().apply {
                 text = L10n.t(guide)
                 textSize = DesignTokens.Type.Body
                 setTextColor(palette.onSurface)
@@ -6909,7 +6994,7 @@ class MainActivity : Activity() {
                     "WayOut is not connected. Connect first, then scan."
                 else -> "WayOut is connecting. Wait for Connected, then scan."
             }
-            guideCard.addView(TextView(this).apply {
+            guideCard.addView(TextView(this).startAligned().apply {
                 text = L10n.t(status)
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniSemiBold
@@ -6935,10 +7020,9 @@ class MainActivity : Activity() {
                     )
                     background = rounded(Color.WHITE, DesignTokens.Radius.Chip)
                 }
-                val qrNote = TextView(this).apply {
+                val qrNote = TextView(this).centerAligned().apply {
                     text = L10n.t("Making QR code")
                     textSize = DesignTokens.Type.Detail
-                    gravity = Gravity.CENTER
                     setTextColor(palette.onSurfaceVariant)
                     setPadding(0, dp(DesignTokens.Space.S1), 0, 0)
                 }
@@ -6983,25 +7067,21 @@ class MainActivity : Activity() {
                         }
                     }, "wayout-share-qr").apply { isDaemon = true }.start()
                 }
-                content.addView(TextView(this).apply {
+                content.addView(TextView(this).centerAligned().apply {
                     text = (if (address.hotspot) L10n.t("Hotspot gateway ") else "") +
                         L10n.isolate("${address.ip}:$port")
                     textSize = DesignTokens.Type.Body
                     typeface = Typeface.MONOSPACE
-                    gravity = Gravity.CENTER
                     setTextColor(palette.onSurface)
                     setTextIsSelectable(true)
                     setPadding(0, dp(DesignTokens.Space.S2), 0, 0)
                 })
-                content.addView(TextView(this).apply {
+                content.addView(TextView(this).centerAlignedLtr().apply {
                     // Exact share URI, plain and selectable, as
                     // ordered: what scans is what reads.
                     text = uri
                     textSize = DesignTokens.Type.Detail
                     typeface = Typeface.MONOSPACE
-                    gravity = Gravity.CENTER
-                    layoutDirection = View.LAYOUT_DIRECTION_LTR
-                    textDirection = View.TEXT_DIRECTION_LTR
                     setTextColor(palette.onSurfaceVariant)
                     setTextIsSelectable(true)
                     setPadding(dp(8), dp(4), dp(8), dp(8))
@@ -7087,16 +7167,14 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(dp(44), dp(44)),
         )
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t(title)
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniSemiBold
             setTextColor(palette.onSurface)
         })
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t(subtitle)
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
         })
@@ -7135,9 +7213,8 @@ class MainActivity : Activity() {
             unregisterOverlay(OverlayKind.ABOUT)
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(TextView(this).apply {
+        content.addView(TextView(this).startAligned().apply {
             text = L10n.isolate("WayOut " + BuildConfig.VERSION_NAME)
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(2), 0, 0)
@@ -7156,9 +7233,8 @@ class MainActivity : Activity() {
                 cornerRadius = dp(DesignTokens.Radius.Card + 8).toFloat()
                 setStroke(dp(1), palette.outlineVariant)
             }
-        fun sectionLabel(text: String): TextView = TextView(this).apply {
+        fun sectionLabel(text: String): TextView = TextView(this).startAligned().apply {
             this.text = L10n.t(text)
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Label
             typeface = rajdhaniBold
             letterSpacing = if (L10n.language == L10n.ENGLISH) 0.12f else 0f
@@ -7173,7 +7249,7 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         explanation.addView(sectionLabel("ABOUT WAYOUT"))
-        explanation.addView(TextView(this).apply {
+        explanation.addView(TextView(this).startAligned().apply {
             text = L10n.t("WayOut chains your configs through an Aether WARP " +
                 "MASQUE entry, so traffic reaches the exit config " +
                 "through the tunnel and never beside it. Pick a " +
@@ -7181,7 +7257,6 @@ class MainActivity : Activity() {
                 "let Automatic choose. The first config that answers " +
                 "and proves its exit serves, spares stay ready, and " +
                 "a stalled exit is switched without dropping the tunnel.")
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
             setLineSpacing(0f, 1.25f)
@@ -7338,10 +7413,9 @@ class MainActivity : Activity() {
             ) { openExternal("https://github.com/yammadev/flag-icons") },
         )
         content.addView(passport, topMarginParams())
-        content.addView(TextView(this).apply {
+        content.addView(TextView(this).startAligned().apply {
             text = L10n.t("Update checks talk only to GitHub. While connected " +
                 "they ride the tunnel, never beside it.")
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(dp(4), dp(14), dp(4), dp(8))
@@ -7406,16 +7480,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Support Me")
-            gravity = Gravity.START
             textSize = DesignTokens.Type.SheetTitle
             typeface = rajdhaniBold
             setTextColor(card.onCardColor)
         })
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("WayOut needs your love")
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Detail
             setTextColor(card.onCardColor)
         })
@@ -7486,11 +7558,10 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        content.addView(TextView(this).apply {
+        content.addView(TextView(this).startAligned().apply {
             text = L10n.t(
                 "WayOut is free and independent, made by one developer. Keeping it alive takes a lot of time and effort. If it helped you, please consider a donation.",
             )
-            gravity = Gravity.START
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
             setLineSpacing(0f, 1.25f)
@@ -7523,9 +7594,8 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(dp(36), dp(36)),
             )
             empty.addView(
-                TextView(this).apply {
+                TextView(this).centerAligned().apply {
                     text = L10n.t("Donation addresses are coming soon.")
-                    gravity = Gravity.CENTER
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniSemiBold
                     setTextColor(palette.onSecondaryContainer)
@@ -7544,13 +7614,12 @@ class MainActivity : Activity() {
                 )
             }
             content.addView(
-                TextView(this).apply {
+                TextView(this).startAligned().apply {
                     text = L10n.t(
                         "Check the network before sending. " +
                             "Crypto sent on the wrong network " +
                             "can be lost for good.",
                     )
-                    gravity = Gravity.START
                     textSize = DesignTokens.Type.Detail
                     setTextColor(palette.onSurfaceVariant)
                     setLineSpacing(0f, 1.25f)
@@ -7594,9 +7663,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = entry.coin
-                gravity = Gravity.START
                 textSize = DesignTokens.Type.Body
                 typeface = rajdhaniBold
                 setTextColor(palette.onSurface)
@@ -7605,9 +7673,8 @@ class MainActivity : Activity() {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
             ),
         )
-        header.addView(TextView(this).apply {
+        header.addView(TextView(this).centerAligned().apply {
             text = entry.network
-            gravity = Gravity.CENTER
             textSize = DesignTokens.Type.Detail
             typeface = rajdhaniSemiBold
             setTextColor(palette.onPrimaryContainer)
@@ -7618,13 +7685,11 @@ class MainActivity : Activity() {
         })
         card.addView(header)
         card.addView(
-            TextView(this).apply {
+            TextView(this).centerAlignedLtr().apply {
                 text = entry.address
-                gravity = Gravity.CENTER
                 // An address is left-to-right data even in the
                 // Persian layout, and a long one wraps instead
                 // of running off the card.
-                textDirection = View.TEXT_DIRECTION_LTR
                 breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
                 textSize = DesignTokens.Type.Detail
                 typeface = Typeface.MONOSPACE
@@ -7636,7 +7701,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(14) },
         )
-        val copyButton = Button(this).apply {
+        val copyButton = Button(this).centerAligned().apply {
             text = L10n.t("Copy address")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -8270,7 +8335,7 @@ class MainActivity : Activity() {
         }
         val panel = session.panel
         val title = entry.title(L10n.language).ifEmpty { L10n.t("Announcement") }
-        val titleView = TextView(this).apply {
+        val titleView = TextView(this).startAligned().apply {
             // A remote title never passed L10n: its Latin
             // tokens ride isolates in a Persian title, the
             // same road every local string takes.
@@ -8317,7 +8382,7 @@ class MainActivity : Activity() {
         val dismissLabel =
             L10n.t(if (isDonationAction) "Not now" else "Got it")
         val hasPrimary = isDonationAction || entry.linkUrl.isNotEmpty()
-        val gotItButton = Button(this).apply {
+        val gotItButton = Button(this).centerAligned().apply {
             text = dismissLabel
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -8349,7 +8414,7 @@ class MainActivity : Activity() {
         )
         var linkButton: Button? = null
         if (hasPrimary) {
-            val button = Button(this).apply {
+            val button = Button(this).centerAligned().apply {
                 text = if (isDonationAction) {
                     L10n.t("Support")
                 } else {
@@ -8533,7 +8598,7 @@ class MainActivity : Activity() {
         }
         val panel = session.panel
         panel.addView(sheetTitle("First connection"))
-        panel.addView(cappedDialogScroll(TextView(this).apply {
+        panel.addView(cappedDialogScroll(TextView(this).startAligned().apply {
             text = L10n.t(
                 "The first tries can take longer. WayOut tests every way " +
                     "to find a way out, then downloads the config list and " +
@@ -8549,7 +8614,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val gotItButton = Button(this).apply {
+        val gotItButton = Button(this).centerAligned().apply {
             text = L10n.t("Got it")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -8604,18 +8669,15 @@ class MainActivity : Activity() {
         }
         titleRow.addView(sheetTitle("Update available"))
         titleRow.addView(
-            TextView(this).apply {
+            TextView(this).centerAlignedLtr().apply {
                 text = "v${info.version}"
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniBold
                 setTextColor(palette.onPrimaryContainer)
-                gravity = Gravity.CENTER
-                textAlignment = View.TEXT_ALIGNMENT_CENTER
                 background = rounded(palette.primaryContainer, DesignTokens.Radius.Full)
                 setPadding(dp(12), dp(4), dp(12), dp(4))
                 // A version number reads left to right even
                 // inside the Persian dialogue.
-                textDirection = View.TEXT_DIRECTION_LTR
             },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -8623,7 +8685,7 @@ class MainActivity : Activity() {
             ).apply { marginStart = dp(DesignTokens.Space.S2) },
         )
         content.addView(titleRow)
-        content.addView(TextView(this).apply {
+        content.addView(TextView(this).startAligned().apply {
             // Each sentence translated on its own road, or the
             // Persian dialogue reads this line in English.
             text = L10n.updateSubtitle(info.version, BuildConfig.VERSION_NAME)
@@ -8663,7 +8725,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val laterButton = Button(this).apply {
+        val laterButton = Button(this).centerAligned().apply {
             text = L10n.t("Later")
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
@@ -8695,7 +8757,7 @@ class MainActivity : Activity() {
                 0, dp(DesignTokens.Component.MinTouchDp), 1f,
             ),
         )
-        val downloadButton = Button(this).apply {
+        val downloadButton = Button(this).centerAligned().apply {
             text = L10n.t(if (info.apkUrl.isNotEmpty()) "Download" else "Open release")
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
@@ -8788,7 +8850,7 @@ class MainActivity : Activity() {
         var first = true
         for (block in blocks) {
             val view: View = when (block) {
-                is ReleaseNotes.Block.Heading -> TextView(this).apply {
+                is ReleaseNotes.Block.Heading -> TextView(this).startAligned().apply {
                     text = markdownSegments(
                         block.segments, accentColor, codeColor,
                         linksEnabled,
@@ -8828,7 +8890,7 @@ class MainActivity : Activity() {
                     codeColor = codeColor,
                     linksEnabled = linksEnabled,
                 )
-                is ReleaseNotes.Block.Paragraph -> TextView(this).apply {
+                is ReleaseNotes.Block.Paragraph -> TextView(this).startAligned().apply {
                     text = markdownSegments(
                         block.segments, accentColor, codeColor,
                         linksEnabled,
@@ -8871,17 +8933,16 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        row.addView(TextView(this).apply {
+        row.addView(TextView(this).centerAligned(Gravity.TOP).apply {
             text = marker
             this.textSize = markerSize
             typeface = rajdhaniBold
             setTextColor(accentColor)
-            gravity = Gravity.CENTER_HORIZONTAL
             // Sit on the first text line, not above it.
             setPadding(0, dp(3), 0, 0)
         }, LinearLayout.LayoutParams(dp(20), LinearLayout.LayoutParams.WRAP_CONTENT))
         row.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = markdownSegments(
                     segments, accentColor, codeColor, linksEnabled,
                 )
@@ -9037,15 +9098,12 @@ class MainActivity : Activity() {
             minimumHeight = dp(DesignTokens.Component.MinTouchDp)
         }
         row.addView(
-            TextView(this).apply {
+            TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
                 text = L10n.t(label)
                 // Logical start beside the switch in
                 // every script, the selectorLabel road:
                 // a Latin-carrying label must not align
                 // by its first strong character.
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                textDirection = appTextDirection()
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Body
                 setTextColor(palette.onSurface)
             },
@@ -9284,7 +9342,7 @@ class MainActivity : Activity() {
         var appSearchQuery = restoredSettings?.appSearchQuery ?: ""
         // The Apps row's state line, created now and placed by the
         // split tunneling section below; the app list keeps it current.
-        val appsStateView = TextView(this).apply {
+        val appsStateView = TextView(this).startAligned().apply {
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
         }
@@ -9327,16 +9385,14 @@ class MainActivity : Activity() {
             addPressScale(backRow)
             val backIcon = ImageView(this@MainActivity).apply {
                 setImageResource(R.drawable.ic_back)
-                if (resources.configuration.layoutDirection ==
-                    View.LAYOUT_DIRECTION_RTL
-                ) {
+                if (L10n.isFa) {
                     scaleX = -1f
                 }
                 setColorFilter(palette.onSurface)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             backRow.addView(backIcon, LinearLayout.LayoutParams(dp(24), dp(24)))
-            backRow.addView(TextView(this@MainActivity).apply {
+            backRow.addView(TextView(this@MainActivity).startAligned().apply {
                 text = L10n.t("Settings")
                 textSize = DesignTokens.Type.Body
                 setTextColor(palette.onSurface)
@@ -9391,11 +9447,8 @@ class MainActivity : Activity() {
                     setPaddingRelative(dp(DesignTokens.Space.S2), 0, 0, 0)
                 }
                 texts.addView(
-                    TextView(this@MainActivity).apply {
+                    TextView(this@MainActivity).startAligned().apply {
                         text = L10n.isolate(entry.label)
-                        gravity = Gravity.START
-                        textDirection = appTextDirection()
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         textSize = DesignTokens.Type.Body
                         setTextColor(palette.onSurface)
                         fitText(DesignTokens.Type.Body)
@@ -9406,11 +9459,8 @@ class MainActivity : Activity() {
                     ),
                 )
                 texts.addView(
-                    TextView(this@MainActivity).apply {
+                    TextView(this@MainActivity).startAlignedLtr().apply {
                         text = entry.packageName
-                        gravity = Gravity.START
-                        textDirection = View.TEXT_DIRECTION_LTR
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         textSize = DesignTokens.Type.Small
                         setTextColor(palette.onSurfaceVariant)
                         ellipsize = TextUtils.TruncateAt.MIDDLE
@@ -9422,7 +9472,7 @@ class MainActivity : Activity() {
                     ),
                 )
                 row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                val check = TextView(this@MainActivity).apply {
+                val check = TextView(this@MainActivity).startAligned().apply {
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniBold
                     setTextColor(palette.primary)
@@ -9466,7 +9516,7 @@ class MainActivity : Activity() {
                     renderedRows = 0
                     showMoreView = null
                     if (matching.isEmpty()) {
-                        rowsBox.addView(TextView(this@MainActivity).apply {
+                        rowsBox.addView(TextView(this@MainActivity).startAligned().apply {
                             text = L10n.t(if (sortedApps.isEmpty()) "Loading apps" else "No apps match")
                             textSize = DesignTokens.Type.Detail
                             setTextColor(palette.onSurfaceVariant)
@@ -9483,11 +9533,10 @@ class MainActivity : Activity() {
                 }
                 renderedRows = end
                 if (end < matching.size) {
-                    val more = TextView(this@MainActivity).apply {
+                    val more = TextView(this@MainActivity).centerAligned().apply {
                         text = L10n.t("Show more apps (${matching.size - end} more)")
                         textSize = DesignTokens.Type.Body
                         typeface = rajdhaniBold
-                        gravity = Gravity.CENTER
                         minHeight = dp(DesignTokens.Component.MinTouchDp)
                         setTextColor(palette.primary)
                         contentDescription = L10n.t("Show more apps")
@@ -9518,13 +9567,11 @@ class MainActivity : Activity() {
                 shownCount = pageSize
                 renderRows()
             }
-            val search = EditText(this@MainActivity).apply {
+            val search = EditText(this@MainActivity).startAligned(Gravity.CENTER_VERTICAL).apply {
                 hint = L10n.t("Search apps")
                 contentDescription = L10n.t("Search apps")
                 textSize = DesignTokens.Type.Detail
                 typeface = bodyFont
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                textDirection = appTextDirection()
                 setSingleLine(true)
                 setTextColor(palette.onSurface)
                 setHintTextColor(palette.onSurfaceVariant)
@@ -9863,7 +9910,7 @@ class MainActivity : Activity() {
             }
             addPressScale(header)
             header.addView(
-                TextView(this).apply {
+                TextView(this).startAligned().apply {
                     text = L10n.t(title)
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniBold
@@ -9874,7 +9921,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             header.addView(chevron, LinearLayout.LayoutParams(dp(DesignTokens.Component.MinTouchDp), dp(DesignTokens.Component.MinTouchDp)))
-            body.addView(TextView(this).apply {
+            body.addView(TextView(this).startAligned().apply {
                 text = L10n.t(explanation)
                 textSize = DesignTokens.Type.Detail
                 setTextColor(palette.onSurfaceVariant)
@@ -9940,13 +9987,13 @@ class MainActivity : Activity() {
         val batteryTexts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        batteryTexts.addView(TextView(this).apply {
+        batteryTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Disable battery optimization")
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.error)
         })
-        batteryTexts.addView(TextView(this).apply {
+        batteryTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t(
                 "Android can pause WayOut with the screen off, and the " +
                     "local network proxy stops. Set battery use to " +
@@ -10040,14 +10087,13 @@ class MainActivity : Activity() {
                 )
             } else {
                 row.addView(
-                    TextView(this).apply {
+                    TextView(this).centerAligned().apply {
                         text = when (lang) {
                             L10n.CHINESE -> "🇨🇳"
                             L10n.RUSSIAN -> "🇷🇺"
                             else -> "🇬🇧"
                         }
                         textSize = DesignTokens.Type.Body
-                        gravity = Gravity.CENTER
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     },
                     LinearLayout.LayoutParams(dp(30), dp(20)).apply {
@@ -10059,9 +10105,8 @@ class MainActivity : Activity() {
                 selectorLabel(label),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
-            val mark = TextView(this).apply {
+            val mark = TextView(this).centerAligned().apply {
                 textSize = DesignTokens.Type.Detail
-                gravity = Gravity.CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             languageMarks.add(mark)
@@ -10147,7 +10192,7 @@ class MainActivity : Activity() {
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
-            val mark = TextView(this).apply { textSize = DesignTokens.Type.Detail; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            val mark = TextView(this).startAligned().apply { textSize = DesignTokens.Type.Detail; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             themeMarks.add(mark)
             themeRows.add(row)
             row.addView(mark)
@@ -10166,7 +10211,7 @@ class MainActivity : Activity() {
         // swatch, so the row itself proves the theme is not
         // unicolor. Staged like every setting; the tick saves and
         // recreates.
-        appearanceBody.addView(TextView(this).apply {
+        appearanceBody.addView(TextView(this).startAligned().apply {
             text = L10n.t("Color theme")
             textSize = DesignTokens.Type.Detail
             typeface = rajdhaniBold
@@ -10270,7 +10315,7 @@ class MainActivity : Activity() {
                 selectorLabel(L10n.t(accent.displayName)),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
-            val mark = TextView(this).apply { textSize = DesignTokens.Type.Detail; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            val mark = TextView(this).startAligned().apply { textSize = DesignTokens.Type.Detail; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             accentMarks.add(mark)
             accentRows.add(row)
             row.addView(mark)
@@ -10311,7 +10356,7 @@ class MainActivity : Activity() {
                 selectorLabel(L10n.t(label)),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
-            val mark = TextView(this).apply { textSize = DesignTokens.Type.Detail; setTextColor(palette.primary); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            val mark = TextView(this).startAligned().apply { textSize = DesignTokens.Type.Detail; setTextColor(palette.primary); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             modeMarks.add(mark)
             modeRows.add(row)
             row.addView(mark)
@@ -10327,7 +10372,7 @@ class MainActivity : Activity() {
         }
         val killSwitchRow = switchRow("Kill switch", killSwitchSwitch)
         modeBody.addView(killSwitchRow)
-        val killSwitchNote = TextView(this).apply {
+        val killSwitchNote = TextView(this).startAligned().apply {
             text = L10n.t(
                 "Blocks other apps' traffic while WayOut searches or has " +
                     "failed, until you retry or disconnect. Apps split " +
@@ -10362,12 +10407,12 @@ class MainActivity : Activity() {
         val alwaysOnTexts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        alwaysOnTexts.addView(TextView(this).apply {
+        alwaysOnTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Always-on VPN")
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
         })
-        alwaysOnTexts.addView(TextView(this).apply {
+        alwaysOnTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t(
                 "Android keeps WayOut connected and restarts it after " +
                     "reboot. Turn on Always-on VPN and Block connections " +
@@ -10417,7 +10462,7 @@ class MainActivity : Activity() {
                 "button at the top for the QR. Applies on the next connection.",
         )
         fun lanField(hint: String, initial: String, password: Boolean, numeric: Boolean, onChange: (String) -> Unit): EditText =
-            EditText(this).apply {
+            EditText(this).startAligned(Gravity.CENTER_VERTICAL).apply {
                 this.hint = L10n.t(hint)
                 contentDescription = L10n.t(hint)
                 minHeight = dp(DesignTokens.Component.MinTouchDp)
@@ -10435,8 +10480,6 @@ class MainActivity : Activity() {
                     else -> android.text.InputType.TYPE_CLASS_TEXT
                 }
                 typeface = bodyFont
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                textDirection = appTextDirection()
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -10476,7 +10519,7 @@ class MainActivity : Activity() {
         val lanPortField = lanField("Port", stagedLanPort, password = false, numeric = true) {
             stagedLanPort = it
         }
-        lanBody.addView(TextView(this).apply {
+        lanBody.addView(TextView(this).startAligned().apply {
             text = L10n.t("Port")
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
@@ -10614,13 +10657,13 @@ class MainActivity : Activity() {
             }
         }
         val shareTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        shareTexts.addView(TextView(this).apply {
+        shareTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Share log")
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
-        shareTexts.addView(TextView(this).apply {
+        shareTexts.addView(TextView(this).startAligned().apply {
             // The export redacts IP addresses, destinations,
             // candidate endpoints, the Wi-Fi or carrier name and
             // the device model. The warning names what still
@@ -10660,7 +10703,7 @@ class MainActivity : Activity() {
             minimumHeight = dp(DesignTokens.Component.MinTouchDp)
         }
         routingRow.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = L10n.t("Routing")
                 textSize = DesignTokens.Type.Body
                 setTextColor(palette.onSurface)
@@ -10707,12 +10750,12 @@ class MainActivity : Activity() {
             setOnClickListener { bypassLanSwitch.isChecked = !bypassLanSwitch.isChecked }
         }
         val bypassTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bypassTexts.addView(TextView(this).apply {
+        bypassTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Bypass LAN")
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
         })
-        bypassTexts.addView(TextView(this).apply {
+        bypassTexts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Local network goes direct. Applies on the next connection.")
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
@@ -10727,7 +10770,7 @@ class MainActivity : Activity() {
 
         // The routing data source rows, the country rows' shape with a
         // radio mark for the staged source.
-        routingBody.addView(TextView(this).apply {
+        routingBody.addView(TextView(this).startAligned().apply {
             text = L10n.t("ROUTING DATA")
             textSize = DesignTokens.Type.Label
             typeface = rajdhaniBold
@@ -10773,7 +10816,7 @@ class MainActivity : Activity() {
                 selectorLabel(L10n.t(source.displayName)),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
-            val mark = TextView(this).apply { textSize = DesignTokens.Type.Detail; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            val mark = TextView(this).startAligned().apply { textSize = DesignTokens.Type.Detail; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             indicators.add(mark)
             sourceRows.add(row)
             row.addView(mark)
@@ -10782,14 +10825,14 @@ class MainActivity : Activity() {
         markSources()
 
         // The update button and its status line.
-        val status = TextView(this).apply {
+        val status = TextView(this).startAligned().apply {
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(DesignTokens.Space.S1), 0, 0)
         }
         status.text = L10n.t(geoStatusLine(failed = false))
         var updating = false
-        val updateButton = Button(this).apply {
+        val updateButton = Button(this).centerAligned().apply {
             text = L10n.t("Update routing data")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -10835,14 +10878,14 @@ class MainActivity : Activity() {
         // dropped. Labels mirror with the language; the
         // fields themselves are always LTR, domains, IPs and
         // SNI names are Latin text in every language.
-        fun manualLabel(title: String): TextView = TextView(this).apply {
+        fun manualLabel(title: String): TextView = TextView(this).startAligned().apply {
             text = L10n.t(title)
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
             setPadding(0, dp(DesignTokens.Space.S3), 0, dp(DesignTokens.Space.S1))
         }
-        fun manualNote(note: String): TextView = TextView(this).apply {
+        fun manualNote(note: String): TextView = TextView(this).startAligned().apply {
             text = L10n.t(note)
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
@@ -10889,7 +10932,7 @@ class MainActivity : Activity() {
             hintText: String,
             description: String,
             onChange: (String) -> Unit,
-        ): EditText = EditText(this).apply {
+        ): EditText = EditText(this).ltrAligned().apply {
             hint = hintText
             contentDescription = L10n.t(description)
             setText(initial)
@@ -10902,9 +10945,6 @@ class MainActivity : Activity() {
             // A huge paste scrolls inside the field instead
             // of stretching the whole settings panel.
             maxLines = 10
-            gravity = Gravity.TOP or Gravity.LEFT
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            textDirection = View.TEXT_DIRECTION_LTR
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -10934,7 +10974,7 @@ class MainActivity : Activity() {
                 }
             })
         }
-        fun validationLine(): TextView = TextView(this).apply {
+        fun validationLine(): TextView = TextView(this).startAligned().apply {
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.25f)
@@ -10951,15 +10991,12 @@ class MainActivity : Activity() {
         // inside the Persian paragraph around it (user
         // screenshot 2026-12-25). It wraps left-aligned
         // on a narrow phone instead of shrinking.
-        routingBody.addView(TextView(this).apply {
+        routingBody.addView(TextView(this).ltrAligned().apply {
             text = "domain: full: keyword: regexp: geosite: " +
                 "geoip: ip: cidr: sni:"
             textSize = DesignTokens.Type.Detail
             typeface = Typeface.MONOSPACE
             setTextColor(palette.onSurface)
-            gravity = Gravity.LEFT
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            textDirection = View.TEXT_DIRECTION_LTR
             setLineSpacing(0f, 1.3f)
             background = rounded(
                 palette.surfaceContainerHigh, DesignTokens.Radius.Chip,
@@ -11060,7 +11097,7 @@ class MainActivity : Activity() {
         locationBody.addView(switchRow("GPS spoofing", gpsSwitch))
         locationBody.addView(gpsStandingLine)
         locationBody.addView(gpsSetupLine)
-        val developerOptionsButton = Button(this).apply {
+        val developerOptionsButton = Button(this).centerAligned().apply {
             text = L10n.t("Open mock location app selection")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -11178,7 +11215,7 @@ class MainActivity : Activity() {
         // The split tunneling section: PattNG's per-app system. Its
         // preferences are read when the VPN Builder is configured, so
         // changes land on the next connection, as the note says.
-        val bypassNote = TextView(this).apply {
+        val bypassNote = TextView(this).startAligned().apply {
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.25f)
@@ -11236,7 +11273,7 @@ class MainActivity : Activity() {
         appsRow.alpha = if (stagedPerAppEnabled) 1f else 0.45f
         addPressScale(appsRow)
         appsRow.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = L10n.t("Apps")
                 textSize = DesignTokens.Type.Body
                 setTextColor(palette.onSurface)
@@ -11339,16 +11376,13 @@ class MainActivity : Activity() {
      * label stood at the start edge opposite the radio
      * while a Latin label (Cloudflare, VPN) aligned to
      * the trailing edge beside the radio. Locale text
-     * direction plus view-start alignment pins every
+     * direction plus text-start alignment pins every
      * label to the same logical start edge, radio
      * trailing, whatever script the label is written in.
      */
     private fun selectorLabel(label: String): TextView =
-        TextView(this).apply {
+        TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
             text = label
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
         }
@@ -11368,9 +11402,8 @@ class MainActivity : Activity() {
      * instead of clipping the check itself.
      */
     private fun selectedCheckSlot(selected: Boolean): TextView =
-        TextView(this).apply {
+        TextView(this).centerAligned().apply {
             text = "\u2713"
-            gravity = Gravity.CENTER
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.primary)
@@ -11402,20 +11435,14 @@ class MainActivity : Activity() {
         // then closes.
         val session = SheetSession(DesignTokens.Component.SheetDefaultFraction, DesignTokens.Component.SheetFullscreenFraction)
         val sheet = session.sheet
-        sheet.addView(TextView(this).apply {
+        sheet.addView(TextView(this).startAligned().apply {
             text = L10n.t("Exit country")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.SheetTitle
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
-        sheet.addView(TextView(this).apply {
+        sheet.addView(TextView(this).startAligned().apply {
             text = L10n.t("Exits are tried in random order. The first that answers serves.")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S1))
@@ -11808,7 +11835,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
             setPaddingRelative(dp(DesignTokens.Space.S2), 0, 0, dp(DesignTokens.Space.S1))
         }
-        body.addView(TextView(this).apply {
+        body.addView(TextView(this).startAligned().apply {
             text = L10n.t(
                 "Traffic leaves through WARP alone, with no chained exit config. " +
                     "WARP replaces your IP with a Cloudflare IP that represents " +
@@ -11816,19 +11843,13 @@ class MainActivity : Activity() {
                     "Your preferred protocol is tried first, and the others follow " +
                     "if it cannot carry the traffic.",
             )
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.2f)
             setPadding(dp(DesignTokens.Space.S1), dp(8), dp(DesignTokens.Space.S1), dp(8))
         })
-        body.addView(TextView(this).apply {
+        body.addView(TextView(this).startAligned().apply {
             text = L10n.t("Preferred protocol")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             typeface = rajdhaniBold
             setTextColor(palette.onSurfaceVariant)
@@ -11870,8 +11891,8 @@ class MainActivity : Activity() {
             // by its first strong character, so in Persian
             // they hugged the left edge while Automatic
             // stood at the right (device screenshot
-            // 2026-12-28). selectorLabel pins app text
-            // direction and view-start alignment, so every
+            // 2026-12-28). selectorLabel rides startAligned,
+            // so every
             // protocol stands at the logical start beside
             // its check, right in Persian, left elsewhere.
             row.addView(
@@ -11891,27 +11912,28 @@ class MainActivity : Activity() {
         // it selects WARP-only when turning on and keeps
         // WARP-only selected when turning off. Preferred
         // protocol rows above stay priority only.
-        body.addView(TextView(this).apply {
+        body.addView(TextView(this).startAligned().apply {
             text = L10n.t("Gaming")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             typeface = rajdhaniBold
             setTextColor(palette.onSurfaceVariant)
             setPadding(dp(DesignTokens.Space.S1), dp(12), dp(DesignTokens.Space.S1), 0)
         })
-        body.addView(TextView(this).apply {
+        body.addView(TextView(this).startAligned().apply {
+            // No split tunneling sentence: preserving the
+            // saved split settings is the default behavior,
+            // and a removed override takes its explanation
+            // with it (Arman, 2026-12-29). The joined
+            // string must match its translation key
+            // exactly; a comma where the key held a period
+            // left this paragraph English in Persian.
             text = L10n.t(
-                "Traffic goes through WARP alone. Your split " +
-                    "tunneling settings apply exactly as saved. " +
-                    "Background refreshes wait, the road is measured " +
-                    "with UDP, and a better protocol is tried " +
-                    "automatically only when it measures poor.",
+                "Traffic goes through WARP alone. " +
+                    "Background refreshes wait. The road is " +
+                    "measured with UDP, and a better protocol " +
+                    "is tried automatically only when it " +
+                    "measures poor.",
             )
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.2f)
@@ -11929,10 +11951,7 @@ class MainActivity : Activity() {
                 setPadding(dp(DesignTokens.Space.S1), dp(4), dp(DesignTokens.Space.S1), dp(4))
             },
         )
-        val gamingStatus = TextView(this).apply {
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        val gamingStatus = TextView(this).startAligned().apply {
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setLineSpacing(0f, 1.2f)
@@ -11984,20 +12003,14 @@ class MainActivity : Activity() {
             background = states
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("WARP only")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("No exit config. Straight through WARP.")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         })
@@ -12068,11 +12081,10 @@ class MainActivity : Activity() {
             body.removeAllViews()
             val saved = SavedExits.all(this)
             lastRemovedSaved?.let { removed ->
-                body.addView(TextView(this).apply {
+                body.addView(TextView(this).centerAligned().apply {
                     text = L10n.t("Removed saved exit. Undo")
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniBold
-                    gravity = Gravity.CENTER
                     minHeight = dp(DesignTokens.Component.MinTouchDp)
                     setTextColor(palette.primary)
                     contentDescription = L10n.t("Undo removing saved exit")
@@ -12102,7 +12114,7 @@ class MainActivity : Activity() {
                 })
             }
             if (saved.isEmpty()) {
-                body.addView(TextView(this).apply {
+                body.addView(TextView(this).startAligned().apply {
                     text = L10n.t("No saved exits yet. Tap the star on a connected exit to save it.")
                     textSize = DesignTokens.Type.Detail
                     setTextColor(palette.onSurfaceVariant)
@@ -12143,16 +12155,13 @@ class MainActivity : Activity() {
                     ),
                 )
                 row.addView(
-                    TextView(this).apply {
+                    TextView(this).startAligned().apply {
                         textSize = DesignTokens.Type.Body
                         // Logical start in every script: an
                         // IP-only label is Latin digits and
                         // must not hug the trailing edge in
                         // Persian (same family as the WARP
                         // protocol rows, 2026-12-28).
-                        gravity = Gravity.START
-                        textDirection = appTextDirection()
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         text = isolateFlagLabel(countryFlagLabel(
                             this, entry.country,
                             listOf(countryName, entry.exitIp)
@@ -12164,10 +12173,9 @@ class MainActivity : Activity() {
                     },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                 )
-                row.addView(TextView(this).apply {
+                row.addView(TextView(this).centerAligned().apply {
                     text = "\u2715"
                     textSize = DesignTokens.Type.Body
-                    gravity = Gravity.CENTER
                     minWidth = dp(DesignTokens.Component.MinTouchDp)
                     minHeight = dp(DesignTokens.Component.MinTouchDp)
                     setTextColor(palette.onSurfaceVariant)
@@ -12238,20 +12246,14 @@ class MainActivity : Activity() {
             background = states
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("⭐ Saved exits")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Starred exits only, checked first")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         })
@@ -12437,7 +12439,7 @@ class MainActivity : Activity() {
                     View.GONE
                 }
             if (entries.isEmpty()) {
-                body.addView(TextView(this).apply {
+                body.addView(TextView(this).startAligned().apply {
                     text = L10n.t("Nothing here yet. Tap + to add a subscription link, a list of configs, or a single config.")
                     textSize = DesignTokens.Type.Detail
                     setTextColor(palette.onSurfaceVariant)
@@ -12498,11 +12500,10 @@ class MainActivity : Activity() {
                 description: String,
                 onClick: () -> Unit,
             ): TextView {
-                val chip = TextView(this).apply {
+                val chip = TextView(this).centerAligned().apply {
                     text = label
                     textSize = DesignTokens.Type.Detail
                     typeface = rajdhaniBold
-                    gravity = Gravity.CENTER
                     minHeight = dp(DesignTokens.Component.MinTouchDp)
                     // Wrap to at most two lines, never clip a
                     // word and never grow into a tall circle:
@@ -12590,25 +12591,19 @@ class MainActivity : Activity() {
                     }
                     addPressScale(row)
                     val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    texts.addView(TextView(this).apply {
+                    texts.addView(TextView(this).startAligned().apply {
                         textSize = DesignTokens.Type.Body
                         // External names are usually Latin:
                         // pin logical start so they stand
                         // beside the check in Persian too,
                         // never at the trailing edge.
-                        gravity = Gravity.START
-                        textDirection = appTextDirection()
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                         text = isolateFlagLabel(iranFlagSpanned(this, entry.name))
                         setTextColor(palette.onSurface)
                         fitText(DesignTokens.Type.Body, lines = 2)
                     })
                     if (entry.detail.isNotEmpty()) {
-                        texts.addView(TextView(this).apply {
+                        texts.addView(TextView(this).startAligned().apply {
                             text = entry.detail
-                            gravity = Gravity.START
-                            textDirection = appTextDirection()
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             textSize = DesignTokens.Type.Small
                             setTextColor(palette.onSurfaceVariant)
                             fitText(DesignTokens.Type.Small)
@@ -12617,11 +12612,10 @@ class MainActivity : Activity() {
                     row.addView(selectedCheckSlot(code == entryCode))
                     row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                     val armed = armedRemoveId == entry.id
-                    row.addView(TextView(this).apply {
+                    row.addView(TextView(this).centerAligned().apply {
                         text = if (armed) L10n.t("Remove?") else "\u2715"
                         textSize = DesignTokens.Type.Body
                         typeface = if (armed) rajdhaniBold else null
-                        gravity = Gravity.CENTER
                         minWidth = dp(DesignTokens.Component.MinTouchDp)
                         minHeight = dp(DesignTokens.Component.MinTouchDp)
                         setTextColor(if (armed) palette.error else palette.onSurfaceVariant)
@@ -12684,10 +12678,7 @@ class MainActivity : Activity() {
                 }
                 addPressScale(headerRow)
                 val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                texts.addView(TextView(this).apply {
-                    gravity = Gravity.START
-                    textDirection = appTextDirection()
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                texts.addView(TextView(this).startAligned().apply {
                     text = isolateFlagLabel(iranFlagSpanned(this, entry.name))
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniBold
@@ -12707,11 +12698,8 @@ class MainActivity : Activity() {
                     ),
                     L10n.t(entry.detail),
                 ).filter { it.isNotEmpty() }.joinToString(" \u00b7 ")
-                texts.addView(TextView(this).apply {
+                texts.addView(TextView(this).startAligned().apply {
                     text = detail
-                    gravity = Gravity.START
-                    textDirection = appTextDirection()
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     textSize = DesignTokens.Type.Small
                     setTextColor(palette.onSurfaceVariant)
                     fitText(DesignTokens.Type.Small)
@@ -12935,7 +12923,7 @@ class MainActivity : Activity() {
                         )
                     }
                     openDetailView = detail
-                    detail.addView(TextView(this).apply {
+                    detail.addView(TextView(this).startAligned().apply {
                         text = L10n.t(
                             if (entry.hasUrl) {
                                 "Link kept. Auto update every 12 hours when on. " +
@@ -12989,11 +12977,8 @@ class MainActivity : Activity() {
                     addPressScale(wholeRow)
                     wholeRow.addView(selectedCheckSlot(wholeSelected))
                     wholeRow.addView(
-                        TextView(this).apply {
+                        TextView(this).startAligned().apply {
                             text = L10n.t("Use whole subscription")
-                            gravity = Gravity.START
-                            textDirection = appTextDirection()
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             textSize = DesignTokens.Type.Body
                             typeface = rajdhaniBold
                             setTextColor(palette.primary)
@@ -13005,7 +12990,7 @@ class MainActivity : Activity() {
                     detail.addView(wholeRow)
                     val configs = Subscriptions.configsOf(this, entry.id)
                     if (configs.isEmpty()) {
-                        detail.addView(TextView(this).apply {
+                        detail.addView(TextView(this).startAligned().apply {
                             text = L10n.t("No configs in this subscription.")
                             textSize = DesignTokens.Type.Detail
                             setTextColor(palette.onSurfaceVariant)
@@ -13055,20 +13040,14 @@ class MainActivity : Activity() {
                         val configTexts = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
                         }
-                        configTexts.addView(TextView(this).apply {
-                            gravity = Gravity.START
-                            textDirection = appTextDirection()
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                        configTexts.addView(TextView(this).startAligned().apply {
                             text = isolateFlagLabel(iranFlagSpanned(this, config.name))
                             textSize = DesignTokens.Type.Body
                             setTextColor(palette.onSurface)
                             fitText(DesignTokens.Type.Body, lines = 2)
                         })
-                        configTexts.addView(TextView(this).apply {
+                        configTexts.addView(TextView(this).startAligned().apply {
                             text = config.detail
-                            gravity = Gravity.START
-                            textDirection = appTextDirection()
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                             textSize = DesignTokens.Type.Small
                             setTextColor(palette.onSurfaceVariant)
                             fitText(DesignTokens.Type.Small)
@@ -13088,12 +13067,11 @@ class MainActivity : Activity() {
                     }
                     if (configs.size > openSubscriptionShown) {
                         val remaining = configs.size - openSubscriptionShown
-                        detail.addView(TextView(this).apply {
+                        detail.addView(TextView(this).centerAligned().apply {
                             text = L10n.t("Show more configs") + " " +
                             L10n.isolate("($remaining)")
                             textSize = DesignTokens.Type.Body
                             typeface = rajdhaniBold
-                            gravity = Gravity.CENTER
                             minHeight = dp(DesignTokens.Component.MinTouchDp)
                             setTextColor(palette.primary)
                             contentDescription = L10n.t("Show more configs")
@@ -13188,20 +13166,14 @@ class MainActivity : Activity() {
             background = states
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("📚 Subscriptions")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = L10n.t("Your links and single configs, checked first")
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         })
@@ -13283,25 +13255,23 @@ class MainActivity : Activity() {
             unregisterOverlay(OverlayKind.ADD_SUBSCRIPTION)
         }
         val sheet = session.sheet
-        sheet.addView(TextView(this).apply {
+        sheet.addView(TextView(this).startAligned().apply {
             text = L10n.t("Add subscription")
             textSize = DesignTokens.Type.SheetTitle
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
-        sheet.addView(TextView(this).apply {
+        sheet.addView(TextView(this).startAligned().apply {
             text = L10n.t("Paste or scan a subscription link, a list of configs, or a single config.")
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S2))
         })
-        val blank = EditText(this).apply {
+        val blank = EditText(this).startAligned().apply {
             hint = L10n.t("Subscription link or config link")
             contentDescription = L10n.t("Subscription link or config link")
             textSize = DesignTokens.Type.Detail
             typeface = bodyFont
-            gravity = Gravity.TOP or Gravity.START
-            textDirection = appTextDirection()
             setTextColor(palette.onSurface)
             setHintTextColor(palette.onSurfaceVariant)
             background = rounded(palette.surfaceContainer, DesignTokens.Radius.Chip, palette.outlineVariant)
@@ -13365,7 +13335,7 @@ class MainActivity : Activity() {
                 },
             )
             button.addView(
-                TextView(this).apply {
+                TextView(this).startAligned().apply {
                     text = L10n.t(label)
                     textSize = DesignTokens.Type.Body
                     fitText(DesignTokens.Type.Body)
@@ -13575,23 +13545,17 @@ class MainActivity : Activity() {
         }
         addPressScale(row)
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             // Flag first in the string, name after it: under
             // the RTL paragraph the flag stands at the right
             // and the name reads right-aligned beside it.
             text = (label as? String)?.let { L10n.t(it) } ?: label
-            gravity = Gravity.START
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             textSize = DesignTokens.Type.Body
             setTextColor(palette.onSurface)
         })
         if (sub != null) {
-            texts.addView(TextView(this).apply {
+            texts.addView(TextView(this).startAligned().apply {
                 text = L10n.t(sub)
-                gravity = Gravity.START
-                textDirection = appTextDirection()
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Small
                 setTextColor(palette.onSurfaceVariant)
             })
@@ -14134,17 +14098,14 @@ class MainActivity : Activity() {
         if (records == historyEntryRendered) return false
         container.removeAllViews()
         for (record in records) {
-            val text = TextView(this).apply {
-                gravity = Gravity.START
-                // App direction and view-start alignment:
+            val text = TextView(this).startAligned().apply {
+                // App direction and text-start alignment:
                 // in Persian the rectangle reads right to
                 // left like every step row, icon at the
                 // logical start and the Latin protocol, IP
                 // and port right-aligned as one LRI isolate
                 // that never reverses internally. Other
                 // languages keep the left-aligned reading.
-                textDirection = appTextDirection()
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniSemiBold
                 setTextColor(palette.onSurface)
@@ -14227,7 +14188,7 @@ class MainActivity : Activity() {
         } else {
             list.removeAllViews()
             if (steps.isEmpty()) {
-                list.addView(TextView(this).apply {
+                list.addView(TextView(this).startAligned().apply {
                     text = L10n.t("Nothing yet this session.")
                     textSize = DesignTokens.Type.Body
                     setTextColor(palette.onSurfaceVariant)
@@ -14296,20 +14257,16 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(chipSize, chipSize),
         )
-        row.addView(TextView(this).apply {
+        row.addView(TextView(this).startAlignedLtr().apply {
             text = timeFormat.format(Date(step.atMs))
-            textDirection = View.TEXT_DIRECTION_LTR
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
             setPaddingRelative(dp(DesignTokens.Space.S1), 0, dp(DesignTokens.Space.S1), 0)
             runCatching { fontFeatureSettings = "tnum" }
         })
         row.addView(
-            TextView(this).apply {
+            TextView(this).startAligned().apply {
                 text = L10n.t(step.text)
-                gravity = Gravity.START
-                textDirection = appTextDirection()
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 textSize = DesignTokens.Type.Detail
                 if (step.tone == StepTone.GOOD || step.tone == StepTone.BAD) {
                     typeface = rajdhaniSemiBold
@@ -14425,7 +14382,7 @@ class MainActivity : Activity() {
             // values left. The value takes all free space after
             // the label, no fixed label column eating the room
             // a long config name needs.
-            row.addView(TextView(this).apply {
+            row.addView(TextView(this).startAligned().apply {
                 text = L10n.t(label)
                 textSize = DesignTokens.Type.Detail
                 // Capped share plus autosize: a long label
@@ -14438,7 +14395,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = pctW(0.03f) })
-            val valueView = TextView(this).apply {
+            val valueView = TextView(this).endAligned().apply {
                 text = (value as? String)?.let { L10n.t(it) } ?: value
                 textSize = DesignTokens.Type.Body
                 typeface = rajdhaniSemiBold
@@ -14448,7 +14405,6 @@ class MainActivity : Activity() {
                 // direction stays locale, so the Persian route
                 // text itself still reads right to left inside
                 // its left-aligned box.
-                gravity = Gravity.END
                 fitText(DesignTokens.Type.Body, lines = if (fullRoom) 2 else 1)
                 setTextColor(palette.onSurface)
             }
@@ -14540,15 +14496,13 @@ class MainActivity : Activity() {
             }
         }
         for (chipProvider in SpeedTest.Provider.entries) {
-            val chip = TextView(this).apply {
+            val chip = TextView(this).centerAligned().apply {
                 text = chipProvider.label
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniBold
-                gravity = Gravity.CENTER
                 fitText(DesignTokens.Type.Detail)
                 setPadding(pctW(0.02f), pctH(0.008f), pctW(0.02f), pctH(0.008f))
                 minHeight = dp(DesignTokens.Component.MinTouchDp)
-                gravity = Gravity.CENTER
                 isClickable = true
                 setHapticClickListener {
                     if (!SpeedTest.running && provider != chipProvider) {
@@ -14581,9 +14535,8 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val sizeChips = ArrayList<Pair<SpeedTest.Size, TextView>>()
-        val sizeWarning = TextView(this).apply {
+        val sizeWarning = TextView(this).centerAligned().apply {
             textSize = DesignTokens.Type.Detail
-            gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
         }
         fun sizeWarningText(): String {
@@ -14620,7 +14573,7 @@ class MainActivity : Activity() {
             )
         }
         for (chipSize in SpeedTest.Size.entries) {
-            val chip = TextView(this).apply {
+            val chip = TextView(this).centerAligned().apply {
                 text = if (chipSize == SpeedTest.Size.LIGHT) {
                     L10n.t("Light test")
                 } else {
@@ -14628,7 +14581,6 @@ class MainActivity : Activity() {
                 }
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniBold
-                gravity = Gravity.CENTER
                 fitText(DesignTokens.Type.Detail)
                 setPadding(pctW(0.01f), pctH(0.008f), pctW(0.01f), pctH(0.008f))
                 minHeight = dp(DesignTokens.Component.MinTouchDp)
@@ -14694,7 +14646,7 @@ class MainActivity : Activity() {
                 marginEnd = dp(DesignTokens.Space.S1 / 2)
             })
             pair.addView(
-                TextView(this).apply {
+                TextView(this).startAligned().apply {
                     text = L10n.t(label)
                     textSize = DesignTokens.Type.Detail
                     fitText(DesignTokens.Type.Detail)
@@ -14707,7 +14659,7 @@ class MainActivity : Activity() {
             )
         }
         gaugeCard.addView(legend)
-        val startButton = Button(this).apply {
+        val startButton = Button(this).centerAligned().apply {
             text = L10n.t("▶  Start Test")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -14735,7 +14687,7 @@ class MainActivity : Activity() {
         fun tile(label: String, color: Int): TextView {
             val tileCard = cleanCard()
             tileCard.addView(
-                TextView(this).apply {
+                TextView(this).startAligned().apply {
                     text = L10n.t(label)
                     textSize = DesignTokens.Type.Detail
                     fitText(DesignTokens.Type.Detail)
@@ -14747,7 +14699,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ),
             )
-            val value = TextView(this).apply {
+            val value = TextView(this).startAligned().apply {
                 text = "-"
                 textSize = DesignTokens.Type.Status
                 fitText(DesignTokens.Type.Status)
@@ -14785,7 +14737,7 @@ class MainActivity : Activity() {
         })
         content.addView(tileRow2, topMarginParams())
 
-        val noteView = TextView(this).apply {
+        val noteView = TextView(this).startAligned().apply {
             text = L10n.t("Speed test servers are provided by public third parties. " +
                 "Special thanks to Apple, Cloudflare and Speedtest by Ookla.")
             textSize = DesignTokens.Type.Detail
@@ -15041,11 +14993,10 @@ class MainActivity : Activity() {
             }
         }
         for ((index, label) in listOf("Speed Test", "Connections").withIndex()) {
-            val tab = TextView(this).apply {
+            val tab = TextView(this).centerAligned().apply {
                 text = L10n.t(label)
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniBold
-                gravity = Gravity.CENTER
                 fitText(DesignTokens.Type.Detail)
                 setPadding(pctW(0.02f), pctH(0.008f), pctW(0.02f), pctH(0.008f))
                 minHeight = dp(DesignTokens.Component.MinTouchDp)
@@ -15104,11 +15055,10 @@ class MainActivity : Activity() {
         }
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val filterViews = ArrayList<TextView>()
-        fun chip(label: String, onTap: () -> Unit): TextView = TextView(this).apply {
+        fun chip(label: String, onTap: () -> Unit): TextView = TextView(this).centerAligned().apply {
             text = L10n.t(label)
             textSize = DesignTokens.Type.Detail
             typeface = rajdhaniBold
-            gravity = Gravity.CENTER
             fitText(DesignTokens.Type.Detail)
             setPadding(pctW(0.015f), pctH(0.007f), pctW(0.015f), pctH(0.007f))
             minHeight = dp(DesignTokens.Component.MinTouchDp)
@@ -15165,12 +15115,9 @@ class MainActivity : Activity() {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
         ).apply { setMargins(pctW(0.008f), 0, pctW(0.008f), 0) })
         page.addView(filterRow, topMarginParams())
-        val note = TextView(this).apply {
+        val note = TextView(this).centerAligned().apply {
             text = L10n.t("Totals count traffic since connect. Connections stay in memory only.")
             textSize = DesignTokens.Type.Detail
-            gravity = Gravity.CENTER
-            textDirection = appTextDirection()
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
             setTextColor(palette.onSurfaceVariant)
         }
         page.addView(note, topMarginParams())
@@ -15317,13 +15264,12 @@ class MainActivity : Activity() {
             valueUpdaters.clear()
             listBox.removeAllViews()
             if (shown.isEmpty()) {
-                listBox.addView(TextView(this).apply {
+                listBox.addView(TextView(this).centerAligned().apply {
                     text = L10n.t(
                         if (snapshot.groups.isEmpty()) "No connections"
                         else "No connections match this filter",
                     )
                     textSize = DesignTokens.Type.Body
-                    gravity = Gravity.CENTER
                     setTextColor(palette.onSurfaceVariant)
                     setPadding(0, pctH(0.03f), 0, pctH(0.03f))
                 })
@@ -15426,14 +15372,11 @@ class MainActivity : Activity() {
                 titleRow.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
                     marginEnd = pctW(0.03f)
                 })
-                titleRow.addView(TextView(this).apply {
+                titleRow.addView(TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
                     // App names wear their own language: no
                     // LTR isolate around a Persian or mixed
                     // name, logical start alignment only.
                     text = identity.second
-                    textDirection = appTextDirection()
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     textSize = DesignTokens.Type.Body
                     typeface = rajdhaniSemiBold
                     fitText(DesignTokens.Type.Body, lines = 2)
@@ -15441,14 +15384,11 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
                 ))
-                val activeCountView = TextView(this).apply {
+                val activeCountView = TextView(this).endAligned(Gravity.CENTER_VERTICAL).apply {
                     text = L10n.isolateRtl(
                         "${L10n.t("Active")} ${L10n.count(group.activeCount)}",
                     )
                     textSize = DesignTokens.Type.Detail
-                    textDirection = appTextDirection()
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_END
-                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
                     maxWidth = (windowWidthPx() * 0.30f).roundToInt()
                     fitText(DesignTokens.Type.Detail, lines = 2)
                     setTextColor(palette.onSurfaceVariant)
@@ -15497,11 +15437,8 @@ class MainActivity : Activity() {
                 header.addView(titleRow)
                 if (group.packageName.isNotEmpty()) {
                     header.addView(
-                        TextView(this).apply {
+                        TextView(this).startAlignedLtr().apply {
                             text = group.packageName
-                            textDirection = View.TEXT_DIRECTION_LTR
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                            gravity = Gravity.START
                             textSize = DesignTokens.Type.Detail
                             // Dynamic data: shrink first,
                             // middle truncation only below
@@ -15526,25 +15463,19 @@ class MainActivity : Activity() {
                     arrow: String,
                     sent: Boolean,
                 ): LinearLayout {
-                    val totalView = TextView(this).apply {
+                    val totalView = TextView(this).startAligned().apply {
                         text = L10n.isolateRtl("$labelText ${bytesText(total)} $arrow")
-                        textDirection = appTextDirection()
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                        gravity = Gravity.START
                         textSize = DesignTokens.Type.Detail
                         fitText(DesignTokens.Type.Detail, lines = 2)
                         typeface = rajdhaniSemiBold
                         setTextColor(palette.onSurface)
                     }
-                    val rateView = TextView(this).apply {
+                    val rateView = TextView(this).startAligned().apply {
                         // Same RTL isolate and start anchor as
                         // the total above: an LTR isolate put
                         // the rate block on the opposite edge
                         // of its column in Persian.
                         text = L10n.isolateRtl("${ratePair.first} ${ratePair.second} $arrow")
-                        textDirection = appTextDirection()
-                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                        gravity = Gravity.START
                         textSize = DesignTokens.Type.Detail
                         fitText(DesignTokens.Type.Detail, lines = 2)
                         setTextColor(palette.onSurfaceVariant)
@@ -15647,24 +15578,18 @@ class MainActivity : Activity() {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                         }
-                        top.addView(TextView(this).apply {
+                        top.addView(TextView(this).startAlignedLtr(Gravity.CENTER_VERTICAL).apply {
                             text = "${entry.network}://${entry.displayHost}:${entry.remotePort}"
-                            textDirection = View.TEXT_DIRECTION_LTR
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                            gravity = Gravity.START or Gravity.CENTER_VERTICAL
                             textSize = DesignTokens.Type.Body
                             typeface = rajdhaniSemiBold
                             ellipsize = TextUtils.TruncateAt.MIDDLE
                             fitText(DesignTokens.Type.Body, lines = 2)
                             setTextColor(palette.onSurface)
                         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                        val ageView = TextView(this).apply {
+                        val ageView = TextView(this).endAligned(Gravity.CENTER_VERTICAL).apply {
                             text = if (entry.closed) L10n.t("Closed")
                             else relativeTime(entry.firstSeenMs)
                             textSize = DesignTokens.Type.Detail
-                            textDirection = appTextDirection()
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_END
-                            gravity = Gravity.END or Gravity.CENTER_VERTICAL
                             maxWidth = (windowWidthPx() * 0.26f).roundToInt()
                             fitText(DesignTokens.Type.Detail, lines = 2)
                             setTextColor(palette.onSurfaceVariant)
@@ -15681,11 +15606,8 @@ class MainActivity : Activity() {
                         row.addView(top)
                         if (entry.displayHost != entry.remoteHost) {
                             row.addView(
-                                TextView(this).apply {
+                                TextView(this).startAlignedLtr().apply {
                                     text = entry.remoteHost
-                                    textDirection = View.TEXT_DIRECTION_LTR
-                                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                                    gravity = Gravity.START
                                     textSize = DesignTokens.Type.Detail
                                     ellipsize = TextUtils.TruncateAt.MIDDLE
                                     fitText(DesignTokens.Type.Detail, lines = 2)
@@ -15708,24 +15630,18 @@ class MainActivity : Activity() {
                             arrow: String,
                             sent: Boolean,
                         ): LinearLayout {
-                            val totalView = TextView(this).apply {
+                            val totalView = TextView(this).startAligned().apply {
                                 text = L10n.isolateRtl("${bytesText(total)} $arrow")
-                                textDirection = appTextDirection()
-                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                                gravity = Gravity.START
                                 textSize = DesignTokens.Type.Detail
                                 fitText(DesignTokens.Type.Detail, lines = 2)
                                 typeface = rajdhaniSemiBold
                                 setTextColor(palette.onSurface)
                             }
-                            val rateView = TextView(this).apply {
+                            val rateView = TextView(this).startAligned().apply {
                                 text = L10n.isolateRtl(
                                     "${ratePair.first} " +
                                         "${ratePair.second} $arrow",
                                 )
-                                textDirection = appTextDirection()
-                                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                                gravity = Gravity.START
                                 textSize = DesignTokens.Type.Detail
                                 fitText(DesignTokens.Type.Detail, lines = 2)
                                 setTextColor(palette.onSurfaceVariant)
@@ -15794,7 +15710,7 @@ class MainActivity : Activity() {
                         )
                         row.addView(entryTotals)
                         if (exitChip.isNotEmpty()) {
-                            row.addView(TextView(this).apply {
+                            row.addView(TextView(this).centerAligned().apply {
                                 // Persian country plus Latin
                                 // config name: one RTL unit,
                                 // never an LTR isolate flipping
@@ -15808,7 +15724,6 @@ class MainActivity : Activity() {
                                 } else {
                                     exitChip
                                 }
-                                textDirection = appTextDirection()
                                 textSize = DesignTokens.Type.Detail
                                 fitText(DesignTokens.Type.Detail)
                                 setTextColor(palette.onSurfaceVariant)
@@ -15819,8 +15734,6 @@ class MainActivity : Activity() {
                                 // Full width chip bar: words
                                 // exact center, equal padding,
                                 // same in RTL.
-                                gravity = Gravity.CENTER
-                                textAlignment = View.TEXT_ALIGNMENT_CENTER
                                 setPadding(pctW(0.03f), pctH(0.005f), pctW(0.03f), pctH(0.005f))
                             }, topMarginParams())
                         }
@@ -15830,15 +15743,12 @@ class MainActivity : Activity() {
                         // A real control, not dead text:
                         // tapping raises the row cap and
                         // re-renders with the rest standing.
-                        body.addView(TextView(this@MainActivity).apply {
+                        body.addView(TextView(this@MainActivity).startAligned(Gravity.CENTER_VERTICAL).apply {
                             text = L10n.t("+${rows.size - rowLimit} more")
                             textSize = DesignTokens.Type.Detail
                             typeface = rajdhaniBold
                             setTextColor(palette.primary)
                             minimumHeight = dp(DesignTokens.Component.MinTouchDp)
-                            textDirection = appTextDirection()
-                            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                            gravity = Gravity.START or Gravity.CENTER_VERTICAL
                             setPaddingRelative(pctW(0.04f), pctH(0.008f), 0, 0)
                             setHapticClickListener {
                                 rowLimit += 30
@@ -15915,11 +15825,10 @@ class MainActivity : Activity() {
                 listBox.addView(card, topMarginParams())
             }
             if (skippedGroups > 0) {
-                listBox.addView(TextView(this).apply {
+                listBox.addView(TextView(this).centerAligned().apply {
                     text = L10n.t("+$skippedGroups more")
                     textSize = DesignTokens.Type.Detail
                     typeface = rajdhaniBold
-                    gravity = Gravity.CENTER
                     minimumHeight = dp(DesignTokens.Component.MinTouchDp)
                     setTextColor(palette.primary)
                     setPadding(0, pctH(0.01f), 0, pctH(0.01f))
@@ -15931,10 +15840,9 @@ class MainActivity : Activity() {
                 })
             }
             if (listBox.childCount == 0) {
-                listBox.addView(TextView(this).apply {
+                listBox.addView(TextView(this).centerAligned().apply {
                     text = L10n.t("No connections")
                     textSize = DesignTokens.Type.Body
-                    gravity = Gravity.CENTER
                     setTextColor(palette.onSurfaceVariant)
                     setPadding(0, pctH(0.03f), 0, pctH(0.03f))
                 })
@@ -16611,13 +16519,13 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setPaddingRelative(pctW(0.035f), 0, 0, 0)
             }
-            texts.addView(TextView(this).apply {
+            texts.addView(TextView(this).startAligned().apply {
                 text = L10n.t("Not connected")
                 textSize = DesignTokens.Type.Status
                 typeface = rajdhaniBold
                 setTextColor(palette.onSurface)
             })
-            texts.addView(TextView(this).apply {
+            texts.addView(TextView(this).startAligned().apply {
                 text = L10n.t("Connect first. The exit's IP information appears here.")
                 textSize = DesignTokens.Type.Detail
                 setTextColor(palette.onSurfaceVariant)
@@ -16638,14 +16546,14 @@ class MainActivity : Activity() {
         if (risk == null) {
             if (Engine.exitIp.isNotEmpty()) content.addView(ipCard(Engine.exitIp))
             val card = cleanCard()
-            val unscoredNote = TextView(this).apply {
+            val unscoredNote = TextView(this).startAligned().apply {
                 text = L10n.t("This exit has not been scored yet.")
                 textSize = DesignTokens.Type.Body
                 typeface = rajdhaniSemiBold
                 setTextColor(palette.onSurface)
             }
             card.addView(unscoredNote)
-            val checkNow = Button(this).apply {
+            val checkNow = Button(this).centerAligned().apply {
                 text = L10n.t("Check now")
                 textSize = DesignTokens.Type.Body
                 fitText(DesignTokens.Type.Body)
@@ -16740,10 +16648,9 @@ class MainActivity : Activity() {
         content.addView(infoCard(risk), topMarginParams())
         // Bettbox's IpRiskSource: right aligned, small, quiet.
         content.addView(
-            TextView(this).apply {
+            TextView(this).endAligned().apply {
                 text = L10n.t("Source: Scamalytics")
                 textSize = DesignTokens.Type.Small
-                gravity = Gravity.END
                 setTextColor(palette.onSurfaceVariant)
                 alpha = 0.8f
                 setPaddingRelative(0, pctH(0.012f), pctW(0.01f), pctH(0.012f))
@@ -16956,11 +16863,8 @@ class MainActivity : Activity() {
             )
         }
 
-    private fun sheetTitle(text: String): TextView = TextView(this).apply {
+    private fun sheetTitle(text: String): TextView = TextView(this).startAligned().apply {
         this.text = L10n.t(text)
-        gravity = Gravity.START
-        textDirection = appTextDirection()
-        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         textSize = DesignTokens.Type.SheetTitle
         typeface = rajdhaniBold
         setTextColor(palette.onSurface)
@@ -17028,7 +16932,7 @@ class MainActivity : Activity() {
     }
 
     /** Letterspaced caps eyebrow, the sheet's label voice. */
-    private fun eyebrow(text: String, color: Int = palette.onSurfaceVariant): TextView = TextView(this).apply {
+    private fun eyebrow(text: String, color: Int = palette.onSurfaceVariant): TextView = TextView(this).startAligned().apply {
         this.text = L10n.t(text)
         textSize = DesignTokens.Type.Label
         typeface = rajdhaniBold
@@ -17151,7 +17055,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        texts.addView(TextView(this).apply {
+        texts.addView(TextView(this).startAligned().apply {
             text = ip
             textSize = DesignTokens.Type.SheetTitle
             typeface = rajdhaniBold
@@ -17192,7 +17096,7 @@ class MainActivity : Activity() {
             // Persian (2026-12-25).
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        val number = TextView(this).apply {
+        val number = TextView(this).startAligned().apply {
             text = safety.toString()
             textSize = 56f
             typeface = rajdhaniBold
@@ -17201,7 +17105,7 @@ class MainActivity : Activity() {
             runCatching { fontFeatureSettings = "tnum" }
         }
         numberRow.addView(number)
-        numberRow.addView(TextView(this).apply {
+        numberRow.addView(TextView(this).startAligned().apply {
             text = " / 100"
             textSize = DesignTokens.Type.Body
             typeface = rajdhaniSemiBold
@@ -17219,7 +17123,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
         }
-        right.addView(TextView(this).apply {
+        right.addView(TextView(this).centerAligned().apply {
             text = L10n.t(when (risk.level) {
                 Cleanness.Level.LOW -> "Low risk"
                 Cleanness.Level.MEDIUM -> "Medium risk"
@@ -17237,16 +17141,13 @@ class MainActivity : Activity() {
             // Center gravity is physical, so Persian
             // mirrors the column and the words stay exact
             // center either way.
-            gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
             setPadding(dp(DesignTokens.Space.S1 + 4), dp(6), dp(DesignTokens.Space.S1 + 4), dp(6))
             background = rounded(alphaOf(scoreColor, 0.16f), DesignTokens.Radius.Full, alphaOf(scoreColor, 0.5f))
         })
-        right.addView(TextView(this).apply {
+        right.addView(TextView(this).endAligned().apply {
             text = L10n.t("Fraud score ${risk.fraudScore}")
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
-            gravity = Gravity.END
             setPaddingRelative(0, dp(6), dp(2), 0)
             runCatching { fontFeatureSettings = "tnum" }
         })
@@ -17268,15 +17169,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(DesignTokens.Space.S1), 0, 0)
         }
-        ends.addView(TextView(this).apply {
+        ends.addView(TextView(this).startAligned().apply {
             text = L10n.t("High risk")
             textSize = DesignTokens.Type.Small
             setTextColor(palette.onSurfaceVariant)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        ends.addView(TextView(this).apply {
+        ends.addView(TextView(this).endAligned().apply {
             text = L10n.t("Low risk")
             textSize = DesignTokens.Type.Small
-            gravity = Gravity.END
             setTextColor(palette.onSurfaceVariant)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(ends)
@@ -17357,7 +17257,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
             val hits = checks.count { it.hit == true }
-            headRow.addView(TextView(this).apply {
+            headRow.addView(TextView(this).startAligned().apply {
                 text = L10n.t(when {
                     isHomeCase -> "Residential"
                     hits > 0 -> "$hits flagged"
@@ -17442,7 +17342,7 @@ class MainActivity : Activity() {
             background = rounded(fill, DesignTokens.Radius.Full, stroke)
         }
         if (hit == null && !home) {
-            chip.addView(TextView(this).apply {
+            chip.addView(TextView(this).startAligned().apply {
                 text = "?"
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniBold
@@ -17458,7 +17358,7 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams(dp(14), dp(14)),
             )
         }
-        chip.addView(TextView(this).apply {
+        chip.addView(TextView(this).startAligned().apply {
             text = L10n.t(label)
             textSize = DesignTokens.Type.Detail
             if (hit == true || home) typeface = rajdhaniBold
@@ -17478,7 +17378,7 @@ class MainActivity : Activity() {
         fun cell(label: String, value: CharSequence): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(eyebrow(if (L10n.language == L10n.ENGLISH) label.uppercase(Locale.US) else L10n.t(label)))
-            addView(TextView(this@MainActivity).apply {
+            addView(TextView(this@MainActivity).startAligned().apply {
                 text = value
                 textSize = DesignTokens.Type.Detail
                 typeface = rajdhaniSemiBold
@@ -17577,7 +17477,7 @@ class MainActivity : Activity() {
         }
         val panel = session.panel
         panel.addView(sheetTitle("Always-on VPN"))
-        panel.addView(cappedDialogScroll(TextView(this).apply {
+        panel.addView(cappedDialogScroll(TextView(this).startAligned().apply {
             text = L10n.t(
                 "Android keeps WayOut connected and will restart it. " +
                     "Turn off Always-on VPN for WayOut in Android VPN " +
@@ -17592,7 +17492,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val laterButton = Button(this).apply {
+        val laterButton = Button(this).centerAligned().apply {
             text = L10n.t("Later")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)
@@ -17614,7 +17514,7 @@ class MainActivity : Activity() {
             laterButton,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val settingsButton = Button(this).apply {
+        val settingsButton = Button(this).centerAligned().apply {
             text = L10n.t("VPN settings")
             textSize = DesignTokens.Type.Body
             fitText(DesignTokens.Type.Body)

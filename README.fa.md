@@ -14,7 +14,7 @@
 خروجی. خروجی هیچ‌وقت مستقیم گرفته نمی‌شود و همهٔ داده‌ها اول از
 ورودی رد می‌شوند.
 
-[![Version](https://img.shields.io/badge/version-v0.9.20.2--beta-0ea472?style=for-the-badge&labelColor=404040)](https://github.com/justVisiting992/WayOut/releases/tag/v0.9.20.2-beta)
+[![Version](https://img.shields.io/badge/version-v0.9.21--beta-0ea472?style=for-the-badge&labelColor=404040)](https://github.com/justVisiting992/WayOut/releases/tag/v0.9.21-beta)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-orange?style=for-the-badge&labelColor=404040)](LICENSE)
 
 ![Entry](https://img.shields.io/badge/ENTRY-WARP_MASQUE-00838F?style=for-the-badge&labelColor=404040)
@@ -49,8 +49,8 @@
 
 <div align="center">
 
-<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.20.2-beta/WayOut-v0.9.20.2-beta-arm64-v8a.apk"><img alt="Download WayOut v0.9.20.2-beta arm64-v8a APK" src="https://img.shields.io/badge/DOWNLOAD-arm64--v8a_v0.9.20.2--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
-<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.20.2-beta/WayOut-v0.9.20.2-beta-armeabi-v7a.apk"><img alt="Download WayOut v0.9.20.2-beta armeabi-v7a APK" src="https://img.shields.io/badge/DOWNLOAD-armeabi--v7a_v0.9.20.2--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
+<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.21-beta/WayOut-v0.9.21-beta-arm64-v8a.apk"><img alt="Download WayOut v0.9.21-beta arm64-v8a APK" src="https://img.shields.io/badge/DOWNLOAD-arm64--v8a_v0.9.21--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
+<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.21-beta/WayOut-v0.9.21-beta-armeabi-v7a.apk"><img alt="Download WayOut v0.9.21-beta armeabi-v7a APK" src="https://img.shields.io/badge/DOWNLOAD-armeabi--v7a_v0.9.21--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
 
 </div>
 
@@ -139,6 +139,11 @@ b18406d4cdbc2b867b85dbdcbcc92dbd7b06c5254342b87b16f77bc8f4754df6
 <td align="center">🌍</td>
 <td align="right"><b>انتخاب خروجی</b></td>
 <td align="right">خودکار، هر کشوری که در لیست باشد، خروجی‌های ذخیره‌شده، یا اشتراک‌ها و کانفیگ‌های خودتان. ستاره یعنی ذخیره، سنجاق یعنی ثابت ماندن.</td>
+</tr>
+<tr>
+<td align="center">🎮</td>
+<td align="right"><b>فقط WARP و حالت بازی</b></td>
+<td align="right">ترافیک می‌تواند فقط از WARP بیرون برود و هیچ کانفیگ خروجی‌ای به آن زنجیر نشود. پروتکل ترجیحی شما اول امتحان می‌شود: خودکار، MASQUE h2، MASQUE h3 یا WireGuard. حالت بازی مسیر WARP را با UDP می‌سنجد و فقط وقتی مسیر ضعیف سنجیده شود، خودش پروتکل بهتر را امتحان می‌کند.</td>
 </tr>
 <tr>
 <td align="center">📚</td>

@@ -322,15 +322,13 @@ class ConnectionsUiTest {
         // paint and tick updater alike: no LTR isolate
         // stands anywhere on the page.
         assertFalse(page.contains("L10n.isolate("))
-        assertTrue(page.split("TEXT_ALIGNMENT_VIEW_START").size >= 8)
-        assertTrue(page.contains("gravity = Gravity.START"))
+        assertTrue(page.split("startAligned").size >= 8)
         // LTR data (package, destination, remote host)
         // keeps LTR paragraph order anchored at the
         // logical start; age and active count anchor at
         // the logical end in the locale paragraph.
-        assertTrue(page.split("TEXT_DIRECTION_LTR").size == 4)
-        assertTrue(page.split("TEXT_ALIGNMENT_VIEW_END").size == 3)
-        assertTrue(page.contains("Gravity.END or Gravity.CENTER_VERTICAL"))
+        assertTrue(page.split("startAlignedLtr").size == 4)
+        assertTrue(page.split("endAligned").size == 3)
         // App names carry no isolate; exit chip is one
         // RTL unit centered in the locale paragraph.
         assertTrue(page.contains("text = identity.second"))
@@ -341,7 +339,7 @@ class ConnectionsUiTest {
         val footer = main.substringAfter("val footerText =")
             .substringBefore("footer.addOnLayoutChangeListener")
         assertTrue(footer.contains("View.LAYOUT_DIRECTION_RTL"))
-        assertTrue(footer.contains("TEXT_ALIGNMENT_CENTER"))
+        assertTrue(footer.contains("centerAligned()"))
         assertTrue(footer.contains("marginStart = layoutDp(6)"))
     }
 }

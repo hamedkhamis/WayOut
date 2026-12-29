@@ -2,6 +2,7 @@
 // Copyright (C) 2026 the WayOut project
 package app.wayout
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -225,5 +226,74 @@ class L10nAuditTest {
         )
         assertTrue(added.contains("۱۲"))
         assertTrue(!added.contains("12"))
+    }
+
+    @Test
+    fun everyDisplayedLiteralCarriesItsKey() {
+        // Device screenshot 2026-12-29: the gaming
+        // explanation stood English in Persian because
+        // the string in code held a comma where its
+        // translation key held a period. Table parity
+        // alone cannot catch that: the key existed in
+        // all three tables and matched nothing. Every
+        // literal handed to L10n.t, and every literal
+        // label handed to a helper that translates it,
+        // must stand in the tables exactly as joined in
+        // code, or be named pattern-covered below. A
+        // missing or drifted key fails here instead of
+        // falling back to English on a phone.
+        val candidates = listOf(
+            File("src/main/java/app/wayout/MainActivity.kt"),
+            File("app/src/main/java/app/wayout/MainActivity.kt"),
+        )
+        val main = candidates.first { it.exists() }.readText()
+        val keys = L10n.table(L10n.PERSIAN).keys
+        val patternCovered = setOf("1 valid entry")
+        val literal = Regex("\"((?:[^\"\\\\]|\\\\.)*)\"")
+        fun joined(body: String): String =
+            literal.findAll(body).joinToString("") {
+                it.groupValues[1]
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
+            }
+        val roads = listOf(
+            "L10n\\.t", "switchRow", "sectionLabel", "eyebrow",
+            "sheetTitle", "manualLabel", "manualNote",
+        )
+        val missing = mutableListOf<String>()
+        for (road in roads) {
+            val call = Regex(
+                road + "\\(\\s*((?:\"(?:[^\"\\\\]|\\\\.)*\"" +
+                    "\\s*\\+?\\s*)+,?\\s*)\\)",
+            )
+            for (match in call.findAll(main)) {
+                val text = joined(match.groupValues[1])
+                if (text.contains('$')) continue
+                if (text.isEmpty()) continue
+                if (text !in keys && text !in patternCovered) {
+                    missing.add(text)
+                }
+            }
+        }
+        assertTrue("untranslated literals: $missing", missing.isEmpty())
+    }
+
+    @Test
+    fun gamingExplanationTranslatedWithoutSplitSentence() {
+        val english = "Traffic goes through WARP alone. " +
+            "Background refreshes wait. The road is measured " +
+            "with UDP, and a better protocol is tried " +
+            "automatically only when it measures poor."
+        assertTrue(!english.contains("split"))
+        for (lang in listOf(L10n.PERSIAN, L10n.CHINESE, L10n.RUSSIAN)) {
+            val translated = L10n.translate(english, lang)
+            assertTrue(translated != english)
+            assertTrue(!translated.contains("Traffic goes"))
+            assertTrue(!translated.contains("split tunneling"))
+        }
+        assertTrue(
+            L10n.translate(english, L10n.PERSIAN)
+                .contains("ترافیک فقط از"),
+        )
     }
 }

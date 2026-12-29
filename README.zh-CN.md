@@ -11,7 +11,7 @@
 入口是走 MASQUE 的 WARP 隧道，你的代理配置串在它后面做出口。
 出口永远不会被直连，所有流量都先经过入口。
 
-[![Version](https://img.shields.io/badge/version-v0.9.20.2--beta-0ea472?style=for-the-badge&labelColor=404040)](https://github.com/justVisiting992/WayOut/releases/tag/v0.9.20.2-beta)
+[![Version](https://img.shields.io/badge/version-v0.9.21--beta-0ea472?style=for-the-badge&labelColor=404040)](https://github.com/justVisiting992/WayOut/releases/tag/v0.9.21-beta)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-orange?style=for-the-badge&labelColor=404040)](LICENSE)
 
 ![Entry](https://img.shields.io/badge/ENTRY-WARP_MASQUE-00838F?style=for-the-badge&labelColor=404040)
@@ -41,8 +41,8 @@
 
 <div align="center">
 
-<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.20.2-beta/WayOut-v0.9.20.2-beta-arm64-v8a.apk"><img alt="Download WayOut v0.9.20.2-beta arm64-v8a APK" src="https://img.shields.io/badge/DOWNLOAD-arm64--v8a_v0.9.20.2--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
-<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.20.2-beta/WayOut-v0.9.20.2-beta-armeabi-v7a.apk"><img alt="Download WayOut v0.9.20.2-beta armeabi-v7a APK" src="https://img.shields.io/badge/DOWNLOAD-armeabi--v7a_v0.9.20.2--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
+<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.21-beta/WayOut-v0.9.21-beta-arm64-v8a.apk"><img alt="Download WayOut v0.9.21-beta arm64-v8a APK" src="https://img.shields.io/badge/DOWNLOAD-arm64--v8a_v0.9.21--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
+<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.21-beta/WayOut-v0.9.21-beta-armeabi-v7a.apk"><img alt="Download WayOut v0.9.21-beta armeabi-v7a APK" src="https://img.shields.io/badge/DOWNLOAD-armeabi--v7a_v0.9.21--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
 
 </div>
 
@@ -83,6 +83,7 @@ SHA-256 指纹是
 | 🚪 | **两条入口线路** | MASQUE 的 HTTP/2 和带 STUN opener 的 HTTP/3 会同等测试，谁也不优先。哪条路先打招呼、随后变黑洞，就自动切到另一条：下载列表、检测配置、网络切换、换出口时都一样。 |
 | 👆 | **一键连接** | 先检测，通过了才上岗。另外备着四个备用出口，卡住时或者点「下一个出口」都能立刻切换。电源键按下当下就响应：断开时立刻显示已关，收尾在后台慢慢做；连按多次，永远以最后一次为准。 |
 | 🌍 | **出口任选** | 自动、列表里有的任何国家、你收藏的出口，或者你自己的订阅和单个配置。点星标收藏，点图钉固定。 |
+| 🎮 | **仅 WARP 与游戏模式** | 流量可以只走 WARP，不链式连接出口配置，并先尝试你偏好的协议：自动、MASQUE h2、MASQUE h3 或 WireGuard。游戏模式用 UDP 测量 WARP 线路，只有测得差时才会自动尝试更好的协议。 |
 | 📚 | **订阅** | 粘贴或扫码就能添加订阅链接或单个配置。它们会加入自动模式；选中某个订阅时，就只在它内部轮换。 |
 | 🛡️ | **VPN 或纯代理** | 要么全手机走 VPN，要么只开本地 SOCKS 代理，连 VPN 权限都不用给。 |
 | 🔒 | **Kill switch 与常开 VPN** | VPN 模式下，搜索、轮换或连接失败时流量会被拦住，不会裸奔直连。常开 VPN 的引导会直接打开 Android 的 VPN 设置。你在分应用代理里放行的应用，按你的选择继续直连。 |

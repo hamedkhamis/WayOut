@@ -982,8 +982,8 @@ object L10n {
         "Show WARP only options" to "نمایش گزینه‌های فقط WARP",
         "Hide WARP only options" to "پنهان کردن گزینه‌های فقط WARP",
         "Gaming" to "بازی",
-        "Traffic goes through WARP alone. Your split tunneling settings apply exactly as saved. Background refreshes wait. The road is measured with UDP, and a better protocol is tried automatically only when it measures poor." to
-            "ترافیک فقط از WARP می‌رود. تنظیمات تونل جداگانهٔ شما دقیقاً همان‌طور که ذخیره شده اعمال می‌شود. به‌روزرسانی‌های پس‌زمینه صبر می‌کنند. مسیر با UDP سنجیده می‌شود و پروتکل بهتر فقط وقتی خودکار امتحان می‌شود که مسیر ضعیف سنجیده شود.",
+        "Traffic goes through WARP alone. Background refreshes wait. The road is measured with UDP, and a better protocol is tried automatically only when it measures poor." to
+            "ترافیک فقط از WARP می‌رود. به‌روزرسانی‌های پس‌زمینه صبر می‌کنند. مسیر با UDP سنجیده می‌شود و پروتکل بهتر فقط وقتی خودکار امتحان می‌شود که مسیر ضعیف سنجیده شود.",
         "Gaming mode" to "حالت بازی",
         "WARP UDP quality not measured yet" to "کیفیت UDP در WARP هنوز سنجیده نشده است",
         "Speed test waits until gaming ends" to "تست سرعت تا پایان بازی صبر می‌کند",
@@ -1617,8 +1617,8 @@ object L10n {
         "Show WARP only options" to "显示仅 WARP 选项",
         "Hide WARP only options" to "隐藏仅 WARP 选项",
         "Gaming" to "游戏",
-        "Traffic goes through WARP alone. Your split tunneling settings apply exactly as saved. Background refreshes wait. The road is measured with UDP, and a better protocol is tried automatically only when it measures poor." to
-            "流量只走 WARP。你的分流设置会完全按保存的样子生效。后台刷新会等待。线路用 UDP 测量，只有测得差时才会自动尝试更好的协议。",
+        "Traffic goes through WARP alone. Background refreshes wait. The road is measured with UDP, and a better protocol is tried automatically only when it measures poor." to
+            "流量只走 WARP。后台刷新会等待。线路用 UDP 测量，只有测得差时才会自动尝试更好的协议。",
         "Gaming mode" to "游戏模式",
         "WARP UDP quality not measured yet" to "尚未测量 WARP UDP 质量",
         "Speed test waits until gaming ends" to "测速会等到游戏结束",
@@ -2188,8 +2188,8 @@ object L10n {
         "Show WARP only options" to "Показать параметры «Только WARP»",
         "Hide WARP only options" to "Скрыть параметры «Только WARP»",
         "Gaming" to "Игры",
-        "Traffic goes through WARP alone. Your split tunneling settings apply exactly as saved. Background refreshes wait. The road is measured with UDP, and a better protocol is tried automatically only when it measures poor." to
-            "Трафик идёт только через WARP. Настройки раздельного туннеля применяются точно так, как сохранены. Фоновые обновления ждут. Дорога измеряется по UDP, и лучший протокол пробуется автоматически только когда она измеряется слабой.",
+        "Traffic goes through WARP alone. Background refreshes wait. The road is measured with UDP, and a better protocol is tried automatically only when it measures poor." to
+            "Трафик идёт только через WARP. Фоновые обновления ждут. Дорога измеряется по UDP, и лучший протокол пробуется автоматически только когда она измеряется слабой.",
         "Gaming mode" to "Игровой режим",
         "WARP UDP quality not measured yet" to "Качество UDP в WARP ещё не измерено",
         "Speed test waits until gaming ends" to "Тест скорости подождёт до конца игры",

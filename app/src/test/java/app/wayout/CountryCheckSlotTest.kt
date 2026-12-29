@@ -60,7 +60,7 @@ class CountryCheckSlotTest {
         assertTrue(!helper.contains("View.INVISIBLE"))
         // The glyph lives only here, centered in its slot.
         assertEquals(1, Regex("""text = "\\u2713"""").findAll(sheet).count())
-        assertTrue(helper.contains("gravity = Gravity.CENTER"))
+        assertTrue(helper.contains("centerAligned()"))
     }
 
     @Test

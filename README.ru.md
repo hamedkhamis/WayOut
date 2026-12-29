@@ -12,7 +12,7 @@
 выхода. К выходу напрямую соединение никогда не идёт. Сначала всё
 проходит через вход.
 
-[![Version](https://img.shields.io/badge/version-v0.9.20.2--beta-0ea472?style=for-the-badge&labelColor=404040)](https://github.com/justVisiting992/WayOut/releases/tag/v0.9.20.2-beta)
+[![Version](https://img.shields.io/badge/version-v0.9.21--beta-0ea472?style=for-the-badge&labelColor=404040)](https://github.com/justVisiting992/WayOut/releases/tag/v0.9.21-beta)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-orange?style=for-the-badge&labelColor=404040)](LICENSE)
 
 ![Entry](https://img.shields.io/badge/ENTRY-WARP_MASQUE-00838F?style=for-the-badge&labelColor=404040)
@@ -44,8 +44,8 @@
 
 <div align="center">
 
-<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.20.2-beta/WayOut-v0.9.20.2-beta-arm64-v8a.apk"><img alt="Download WayOut v0.9.20.2-beta arm64-v8a APK" src="https://img.shields.io/badge/DOWNLOAD-arm64--v8a_v0.9.20.2--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
-<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.20.2-beta/WayOut-v0.9.20.2-beta-armeabi-v7a.apk"><img alt="Download WayOut v0.9.20.2-beta armeabi-v7a APK" src="https://img.shields.io/badge/DOWNLOAD-armeabi--v7a_v0.9.20.2--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
+<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.21-beta/WayOut-v0.9.21-beta-arm64-v8a.apk"><img alt="Download WayOut v0.9.21-beta arm64-v8a APK" src="https://img.shields.io/badge/DOWNLOAD-arm64--v8a_v0.9.21--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
+<a href="https://github.com/justVisiting992/WayOut/releases/download/v0.9.21-beta/WayOut-v0.9.21-beta-armeabi-v7a.apk"><img alt="Download WayOut v0.9.21-beta armeabi-v7a APK" src="https://img.shields.io/badge/DOWNLOAD-armeabi--v7a_v0.9.21--beta-1F7A3D?style=for-the-badge&logo=android&logoColor=3DDC84&labelColor=404040"></a>
 
 </div>
 
@@ -90,6 +90,7 @@ ARM-телефонов. Если не уверены, сначала попро�
 | 🚪 | **Два пути входа** | MASQUE через HTTP/2 и HTTP/3 с открывателем STUN проверяются на равных, ни у одного нет права идти первым. Если путь сначала отвечает, а потом уходит в чёрную дыру, приложение само переходит на другой транспорт: это касается и загрузки списка, и проверки конфигов, и смены сети, и переключения выхода. |
 | 👆 | **Подключение в одно касание** | Сначала проверка, потом работа. Четыре запасных выхода всегда наготове, поэтому при зависании или по кнопке следующего выхода переключение происходит сразу. Кнопка питания отвечает в момент нажатия: отключение сразу выглядит выключенным, пока завершение идёт в фоне, а при повторных нажатиях всегда побеждает последнее. |
 | 🌍 | **Выбор выхода** | Автоматически, любая страна из списка, ваши сохранённые выходы либо ваши собственные подписки и отдельные конфиги. Звёздочка сохраняет, булавка закрепляет. |
+| 🎮 | **Только WARP и игровой режим** | Трафик может идти только через WARP, без цепочки выходного конфига, и сначала пробуется ваш предпочитаемый протокол: автоматически, MASQUE h2, MASQUE h3 или WireGuard. Игровой режим измеряет дорогу WARP по UDP и сам пробует лучший протокол только когда дорога измеряется слабой. |
 | 📚 | **Подписки** | Добавьте ссылку на подписку или отдельный конфиг вставкой текста или сканированием QR-кода. Они присоединятся к автоматическому выбору, а если выбрать их самих, будут крутиться только внутри себя. |
 | 🛡️ | **VPN или только прокси** | VPN на весь телефон либо просто локальный SOCKS-прокси без разрешения на VPN. |
 | 🔒 | **Kill switch и always-on** | В режиме VPN, пока идёт поиск, ротация или случилась ошибка, трафик удерживается, а не утекает напрямую. Подсказка про always-on открывает настройки VPN в Android. Приложения, которые вы сами вывели из туннеля при раздельном туннелировании, остаются прямыми. |

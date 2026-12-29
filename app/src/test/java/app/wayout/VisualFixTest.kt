@@ -123,7 +123,7 @@ class VisualFixTest {
         assertFalse(card.contains("setPadding(0, layoutDp(6), 0, 0)"))
         // Every line centers its own glyphs vertically;
         // start alignment keeps Persian at the right.
-        assertTrue(card.contains("Gravity.START or Gravity.CENTER_VERTICAL"))
+        assertTrue(card.contains("startAligned(Gravity.CENTER_VERTICAL)"))
     }
 
     @Test
@@ -136,21 +136,20 @@ class VisualFixTest {
         // column, never the centering.
         val pill = main.substringAfter("Cleanness.Level.VERY_HIGH")
             .substringBefore("Fraud score")
-        assertTrue(pill.contains("gravity = Gravity.CENTER"))
-        assertTrue(pill.contains("textAlignment = View.TEXT_ALIGNMENT_CENTER"))
+        assertTrue(main.contains("TextView(this).centerAligned().apply {\n            text = L10n.t(when (risk.level)"))
         assertTrue(pill.contains(
             "setPadding(dp(DesignTokens.Space.S1 + 4), dp(6), " +
                 "dp(DesignTokens.Space.S1 + 4), dp(6))",
         ))
         // Version chip and the full width connections exit
         // chip bar center the same way.
-        val version = main.substringAfter("text = \"v\${info.version}\"")
+        val version = main.substringAfter("centerAlignedLtr()")
             .substringBefore("content.addView(titleRow)")
-        assertTrue(version.contains("gravity = Gravity.CENTER"))
+        assertTrue(version.contains("text = \"v\${info.version}\""))
         val exitChip = main.substringAfter("if (exitChip.isNotEmpty())")
             .substringBefore("body.addView(row)")
-        assertTrue(exitChip.contains("gravity = Gravity.CENTER"))
-        assertFalse(exitChip.contains("gravity = Gravity.START"))
+        assertTrue(exitChip.contains("centerAligned()"))
+        assertFalse(exitChip.contains("startAligned"))
         // Check chips: icon and label one centered group,
         // symmetric relative padding, mirrored in Persian.
         val check = main.substringAfter("private fun checkChip(")
@@ -192,7 +191,7 @@ class VisualFixTest {
         // Nested downward drag dismisses a modal sheet.
         assertTrue(main.contains("contentScrollY <= 0"))
         // Small dialogues scroll instead of clipping.
-        assertTrue(main.contains("cappedDialogScroll(TextView(this).apply {"))
+        assertTrue(main.contains("cappedDialogScroll(TextView(this).startAligned().apply {"))
         // Manual field scrolls its own overflow.
         assertTrue(main.contains("requestDisallowInterceptTouchEvent("))
         // Status bar icons through the platform controller.
@@ -245,7 +244,7 @@ class VisualFixTest {
         // 2026-12-25, Latin labels beside the radio).
         val helper = main.substringAfter("private fun selectorLabel(")
             .substringBefore("private fun selectedCheckSlot(")
-        assertTrue(helper.contains("textDirection = appTextDirection()"))
+        assertTrue(helper.contains("startAligned(Gravity.CENTER_VERTICAL)"))
         // Paragraph direction follows the app language,
         // never the phone system locale: the locale
         // constant reads the system default, which the
@@ -259,8 +258,7 @@ class VisualFixTest {
         assertTrue(main.contains("weightSum = 1f"))
         assertTrue(main.contains("val pair = LinearLayout(this)"))
         assertTrue(main.contains("maxOf(bars[3], lastBarInsetsPx[3])"))
-        assertTrue(helper.contains("textAlignment = View.TEXT_ALIGNMENT_VIEW_START"))
-        assertTrue(helper.contains("gravity = Gravity.START"))
+        assertFalse(helper.contains("TEXT_ALIGNMENT_VIEW_START"))
         // Language, theme, accent, mode, routing source
         // and the WARP preferred protocol row: six call
         // sites beside the definition. The DNS dropdown
@@ -542,5 +540,67 @@ class VisualFixTest {
         assertTrue(main.contains("renderHistoryEntryLines()"))
         assertFalse(main.contains("historyEntryView"))
         assertFalse(main.contains("entry line under the Session steps title"))
+    }
+
+    @Test
+    fun everyTextSurfaceRidesTheAlignmentRoad() {
+        val main = source("MainActivity.kt")
+        // Device screenshots 2026-12-29: the WARP-only
+        // explanation, its preferred-protocol label and
+        // the gaming paragraph stood left aligned in
+        // Persian, the gaming one untranslated English
+        // with broken punctuation. Root: layout direction
+        // was never pinned on any window root, alignment
+        // trios were copied to some surfaces and missed
+        // on others, and the gaming string in code held a
+        // comma where its translation key held a period,
+        // so it fell back to English. Now every text
+        // creation rides one of the six alignment
+        // helpers, counted exactly: a new bare TextView,
+        // Button or EditText fails here, not on device.
+        val creations = Regex(
+            "(TextView|Button|EditText)\\(this(@MainActivity)?\\)",
+        ).findAll(main).count()
+        val aligned = Regex(
+            "(TextView|Button|EditText)\\(this(@MainActivity)?\\)" +
+                "\\.(startAligned|endAligned|centerAligned|" +
+                "ltrAligned|startAlignedLtr|centerAlignedLtr)\\(",
+        ).findAll(main).count()
+        assertTrue(creations > 150)
+        assertTrue(creations == aligned)
+        // Text-start and text-end resolve against the
+        // pinned paragraph direction. View-start stands
+        // only inside startAlignedLtr, whose layout
+        // direction is pinned on the view itself;
+        // view-end and physical left outside ltrAligned
+        // are bypasses and stand nowhere.
+        assertTrue(main.split("TEXT_ALIGNMENT_TEXT_START").size == 3)
+        assertTrue(main.split("TEXT_ALIGNMENT_TEXT_END").size == 2)
+        assertTrue(main.split("TEXT_ALIGNMENT_VIEW_START").size == 2)
+        assertFalse(main.contains("TEXT_ALIGNMENT_VIEW_END"))
+        assertTrue(main.split("Gravity.LEFT").size == 2)
+        assertFalse(main.contains("Gravity.RIGHT"))
+        assertFalse(main.contains("configuration.layoutDirection"))
+        // Every window root pins layout and text
+        // direction from the app language: definition
+        // plus main, sheet and center panel call sites.
+        assertTrue(main.split("localeTextDirection(").size == 5)
+        val rootHelper = main.substringAfter(
+            "private fun localeTextDirection(root: View)",
+        ).substringBefore("private fun TextView.startAligned(")
+        assertTrue(rootHelper.contains(
+            "root.layoutDirection = appLayoutDirection()",
+        ))
+        assertTrue(rootHelper.contains(
+            "root.textDirection = appTextDirection()",
+        ))
+        // The gaming explanation carries no split
+        // tunneling sentence: preserving saved split
+        // settings is default behavior, and a removed
+        // override takes its explanation with it.
+        assertFalse(main.contains("Your split tunneling settings"))
+        assertTrue(main.contains(
+            "\"Traffic goes through WARP alone. \" +",
+        ))
     }
 }
