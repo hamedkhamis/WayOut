@@ -2685,6 +2685,11 @@ class WayOutVpnService : VpnService() {
      */
     private fun acquireLanWakeLock(gen: Int) {
         if (!Engine.lanSharing(this)) return
+        // Battery: only stand while the screen is already awake. The
+        // lock is released on ACTION_SCREEN_OFF and re-taken on
+        // ACTION_SCREEN_ON, so the CPU can enter deep sleep with the
+        // screen off instead of being pinned awake for a silent LAN.
+        if (!screenInteractive) return
         synchronized(lifecycleLock) {
             if (!isCurrent(gen) || lanWakeLock?.isHeld == true) return
             val lock = runCatching {
@@ -2734,6 +2739,8 @@ class WayOutVpnService : VpnService() {
                         screenInteractive = false
                         screenOffElapsedMs = SystemClock.elapsedRealtime()
                         screenOffUptimeMs = SystemClock.uptimeMillis()
+                        // Battery: let the CPU sleep with the screen off.
+                        releaseLanWakeLock()
                         LivingLog.log(
                             "APP", "screen off",
                             mapOf(
@@ -2747,6 +2754,7 @@ class WayOutVpnService : VpnService() {
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         screenInteractive = true
+                        acquireLanWakeLock(gen)
                         // Suspend arithmetic: elapsed includes
                         // deep sleep, uptime does not. The gap is
                         // how long the CPU actually slept while
