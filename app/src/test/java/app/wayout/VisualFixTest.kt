@@ -568,6 +568,12 @@ class VisualFixTest {
         ).findAll(main).count()
         assertTrue(creations > 150)
         assertTrue(creations == aligned)
+        // Helpers preserve the view subtype: a Button or
+        // EditText riding the road stays a Button or
+        // EditText, never widened to TextView (Build 78
+        // compile failure inside the unit-test step).
+        assertTrue(main.split("<T : TextView> T.").size == 7)
+        assertFalse(main.contains("private fun TextView.startAligned"))
         // Text-start and text-end resolve against the
         // pinned paragraph direction. View-start stands
         // only inside startAlignedLtr, whose layout
@@ -587,7 +593,7 @@ class VisualFixTest {
         assertTrue(main.split("localeTextDirection(").size == 5)
         val rootHelper = main.substringAfter(
             "private fun localeTextDirection(root: View)",
-        ).substringBefore("private fun TextView.startAligned(")
+        ).substringBefore("private fun <T : TextView> T.startAligned(")
         assertTrue(rootHelper.contains(
             "root.layoutDirection = appLayoutDirection()",
         ))

@@ -306,36 +306,36 @@ class MainActivity : Activity() {
      * call site. A new text surface that skips this road
      * fails the audit test, not Arman's eyes.
      */
-    private fun TextView.startAligned(
+    private fun <T : TextView> T.startAligned(
         vertical: Int = Gravity.TOP,
-    ): TextView = apply {
+    ): T = apply {
         layoutDirection = appLayoutDirection()
         textDirection = appTextDirection()
         textAlignment = View.TEXT_ALIGNMENT_TEXT_START
         gravity = Gravity.START or vertical
     }
 
-    private fun TextView.endAligned(
+    private fun <T : TextView> T.endAligned(
         vertical: Int = Gravity.TOP,
-    ): TextView = apply {
+    ): T = apply {
         layoutDirection = appLayoutDirection()
         textDirection = appTextDirection()
         textAlignment = View.TEXT_ALIGNMENT_TEXT_END
         gravity = Gravity.END or vertical
     }
 
-    private fun TextView.centerAligned(
+    private fun <T : TextView> T.centerAligned(
         vertical: Int = Gravity.CENTER_VERTICAL,
-    ): TextView = apply {
+    ): T = apply {
         layoutDirection = appLayoutDirection()
         textDirection = appTextDirection()
         textAlignment = View.TEXT_ALIGNMENT_CENTER
         gravity = Gravity.CENTER_HORIZONTAL or vertical
     }
 
-    private fun TextView.ltrAligned(
+    private fun <T : TextView> T.ltrAligned(
         vertical: Int = Gravity.TOP,
-    ): TextView = apply {
+    ): T = apply {
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         textDirection = View.TEXT_DIRECTION_LTR
         textAlignment = View.TEXT_ALIGNMENT_TEXT_START
@@ -350,9 +350,9 @@ class MainActivity : Activity() {
      * direction is pinned on the view, so view-start
      * resolves against the app language alone.
      */
-    private fun TextView.startAlignedLtr(
+    private fun <T : TextView> T.startAlignedLtr(
         vertical: Int = Gravity.TOP,
-    ): TextView = apply {
+    ): T = apply {
         layoutDirection = appLayoutDirection()
         textDirection = View.TEXT_DIRECTION_LTR
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -360,7 +360,7 @@ class MainActivity : Activity() {
     }
 
     /** Centered Latin technical data: an address, a share URI, a version chip. */
-    private fun TextView.centerAlignedLtr(): TextView = apply {
+    private fun <T : TextView> T.centerAlignedLtr(): T = apply {
         layoutDirection = appLayoutDirection()
         textDirection = View.TEXT_DIRECTION_LTR
         textAlignment = View.TEXT_ALIGNMENT_CENTER
