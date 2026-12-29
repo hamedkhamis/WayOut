@@ -27,10 +27,10 @@ import org.junit.Test
 class LanSharingDefaultTest {
 
     @Test
-    fun absentKeyResolvesOff() {
+    fun absentKeyResolvesOn() {
         // Fresh install, and existing implicit-on install:
-        // no stored choice, sharing off.
-        assertFalse(LanSharingPolicy.resolve(null))
+        // no stored choice, sharing on in this fork.
+        assertTrue(LanSharingPolicy.resolve(null))
     }
 
     @Test
