@@ -555,6 +555,14 @@ object Engine {
         synchronized(spareLock) {
             recentExits.record(candidate.raw, dataCenterKey(candidate))
         }
+        // Remember the proven exit across sessions so the next
+        // connect can test it first instead of a random batch.
+        appContext?.let { ctx ->
+            runCatching {
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_LAST_GOOD_EXIT, candidate.raw).apply()
+            }
+        }
     }
 
     /**
@@ -5527,6 +5535,20 @@ object Engine {
     fun bypassLan(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).safeBoolean(KEY_BYPASS_LAN, true)
 
+    /** Epoch millis when a timed pause should auto-reconnect; 0 when not paused. */
+    fun pauseUntil(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).safeLong(KEY_PAUSE_UNTIL, 0L)
+
+    fun setPauseUntil(context: Context, atMs: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_PAUSE_UNTIL, atMs).apply()
+    }
+
+    /** The last exit that proved and served, persisted for fast repeat connects. */
+    private fun lastGoodRaw(): String? =
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.safeString(KEY_LAST_GOOD_EXIT, null)
+
     fun appThemeId(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .safeString(KEY_APP_THEME, "system") ?: "system"
@@ -5634,6 +5656,8 @@ object Engine {
      * cores this generation owns.
      */
     fun prepare(context: Context): Boolean {
+        // A manual connect always ends a timed pause.
+        setPauseUntil(context, 0L)
         // Build identity in the log itself: version code
         // alone cannot tell the arm64 and armv7 packages
         // apart (header code 36 against arm64 APK code 35
@@ -6561,7 +6585,10 @@ object Engine {
                 return false
             }
             selectionAttempts++
-            picked = pickChecked(gen, exclude = null, budget = scanBudget)
+            picked = pickChecked(
+                gen, exclude = null, budget = scanBudget,
+                preferRaw = lastGoodRaw(),
+            )
             if (picked == null) {
                 // Ghost classification before any rescan: a
                 // greeted entry that carries no data must not
@@ -8287,6 +8314,7 @@ object Engine {
         exactRaw: String? = null,
         limit: Int = MAX_TESTED_CANDIDATES,
         excludeRaws: Set<String> = emptySet(),
+        preferRaw: String? = null,
     ): List<ProxyCandidate> {
         val pool = poolCandidates()
         // Audit H4: a pinned config is the connect candidate,
@@ -8347,6 +8375,27 @@ object Engine {
                 narrate("Pinned exit unreadable", StepKind.POOL, StepTone.WARN)
                 return emptyList()
             }
+        }
+        // Fast repeat connect: the exit that proved last time
+        // leads this batch when it is still in the pool and
+        // not remembered dead, so a working server is retried
+        // first instead of a fresh random sample.
+        val preferred = if (
+            preferRaw != null && exclude == null &&
+            preferRaw !in excludeRaws && !isDeadRemembered(preferRaw)
+        ) {
+            val requiredNow = requiredCountry()
+            pool.firstOrNull { it.raw == preferRaw }?.takeIf { candidate ->
+                requiredNow == null ||
+                    provenCountryKnown(candidate.raw)
+                        ?.equals(requiredNow, ignoreCase = true) != false
+            }
+        } else {
+            null
+        }
+        fun withPreferred(sampled: List<ProxyCandidate>): List<ProxyCandidate> {
+            if (preferred == null) return sampled
+            return listOf(preferred) + sampled.filter { it.raw != preferred.raw }
         }
         // Uniform random sample of at most limit candidates in
         // one pass, reservoir sampling: no whole-pool distinct,
@@ -8434,16 +8483,16 @@ object Engine {
         // fresh config beats any recent one.
         if (differentDataCenterFrom != null) {
             when {
-                liveOtherCount > 0 -> return liveOther.shuffled()
-                recentOtherCount > 0 -> return recentOther.shuffled()
+                liveOtherCount > 0 -> return withPreferred(liveOther.shuffled())
+                recentOtherCount > 0 -> return withPreferred(recentOther.shuffled())
                 liveBaseCount > 0 -> {
                     LivingLog.log("LIST", "pool holds no other data center, checking pool minus current")
-                    return liveBase.shuffled()
+                    return withPreferred(liveBase.shuffled())
                 }
-                recentBaseCount > 0 -> return recentBase.shuffled()
+                recentBaseCount > 0 -> return withPreferred(recentBase.shuffled())
                 strictDead -> return emptyList()
-                deadOtherCount > 0 -> return deadOther.shuffled()
-                else -> return deadBase.shuffled()
+                deadOtherCount > 0 -> return withPreferred(deadOther.shuffled())
+                else -> return withPreferred(deadBase.shuffled())
             }
         }
         return when {
@@ -9235,6 +9284,7 @@ object Engine {
         // a proven candidate. Connect and stall recovery
         // keep first-answering speed.
         randomizeWinner: Boolean = false,
+        preferRaw: String? = null,
     ): Picked? {
         // Never probe beside a live serving session, for every
         // pool: PattNG AetherDelayTester leaves profiles
@@ -9339,7 +9389,7 @@ object Engine {
             val ordered = orderedCandidates(
                 exclude, differentDataCenterFrom, exactRaw = exactRaw,
                 limit = MAX_TESTED_CANDIDATES - budget.tested,
-                excludeRaws = excludeRaws,
+                excludeRaws = excludeRaws, preferRaw = preferRaw,
             ).filter { it.raw !in excludeRaws }
                 .take(MAX_TESTED_CANDIDATES - budget.tested)
             if (ordered.isEmpty()) {
@@ -15293,6 +15343,8 @@ object Engine {
     private const val KEY_LAN_USERNAME = "pref_socks_username"
     private const val KEY_LAN_PASSWORD = "pref_socks_password"
     private const val KEY_LAN_PORT = "pref_socks_port"
+    private const val KEY_LAST_GOOD_EXIT = "last_good_exit"
+    private const val KEY_PAUSE_UNTIL = "pause_until"
     const val DEFAULT_LAN_PORT = 11080
     private const val KEY_APP_THEME = "app_theme"
     private const val KEY_PURE_BLACK = "pure_black"
