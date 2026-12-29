@@ -1245,6 +1245,7 @@ class MainActivity : Activity() {
         // the parse on the main thread.
         Countries.prewarm(this)
         Thread({
+            runCatching { Subscriptions.seedRecommendedSources(applicationContext) }
             runCatching { Subscriptions.all(applicationContext) }
             runCatching { SavedExits.all(applicationContext) }
         }, "wayout-menu-prewarm").apply { isDaemon = true }.start()
