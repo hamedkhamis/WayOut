@@ -90,10 +90,11 @@ class BatteryRoadPolicyTest {
             ?: error("drawable dir not found from ${File(".").absolutePath}")
         assertFalse(File(dir, "ic_launcher_ring.xml").exists())
         val background = File(dir, "ic_launcher_background.xml").readText()
-        assertTrue(background.contains("#12C2C8"))
-        assertTrue(background.contains("#FF8A3D"))
+        assertTrue(background.contains("#4F46E5"))
+        assertTrue(background.contains("#06B6D4"))
         val inset = File(dir, "ic_launcher_foreground_inset.xml").readText()
-        assertTrue(inset.contains("android:inset=\"18.9%\""))
+        assertTrue(inset.contains("<vector"))
+        assertTrue(inset.contains("strokeColor"))
         val framed = File(dir, "ic_launcher_foreground_framed.xml").readText()
         assertFalse(framed.contains("ic_launcher_ring"))
         // Themed icons: every launcher that tints icons
@@ -102,8 +103,8 @@ class BatteryRoadPolicyTest {
         // among themed neighbors, and newer Android auto
         // themes the detailed artwork into mud instead.
         val mono = File(dir, "ic_launcher_monochrome_inset.xml").readText()
-        assertTrue(mono.contains("@mipmap/ic_launcher_monochrome"))
-        assertTrue(mono.contains("android:inset=\"18.9%\""))
+        assertTrue(mono.contains("<vector"))
+        assertTrue(mono.contains("android:fillColor"))
         val anydpi = File(dir.parentFile, "mipmap-anydpi-v26")
         for (name in listOf("ic_launcher.xml", "ic_launcher_round.xml")) {
             assertTrue(File(anydpi, name).readText().contains("<monochrome"))
