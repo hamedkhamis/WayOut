@@ -1,14 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon monochrome layer (Android 13+): the bird and
-     bracket silhouette alone, same 18.9% inset as the color
-     plate so the glyph sits at the same size and place when a
-     launcher (Pixel, Nothing, Samsung themed icons and the
-     rest) tints it with the wallpaper colors. Without this
-     layer the icon stayed full color among themed neighbors
-     up to Android 16 QPR1, and from QPR2 the system auto
-     themes it by color-filtering the artwork, which turns a
-     detailed illustration muddy. The silhouette is extracted
-     from the artwork glyph itself, so it is the same bird. -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@mipmap/ic_launcher_monochrome"
-    android:inset="18.9%" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M38,72 L38,36 L70,72 L70,36"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M38,36 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M38,72 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M70,36 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M70,72 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"
+        android:fillColor="#FFFFFFFF" />
+</vector>
