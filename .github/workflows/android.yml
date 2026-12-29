@@ -140,6 +140,7 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
             app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
+            app/build/outputs/apk/debug/app-universal-debug.apk
           if-no-files-found: error
 
       # Copied from HWA Converter's workflow, one named adaptation:
