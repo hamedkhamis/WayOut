@@ -556,6 +556,9 @@ class MainActivity : Activity() {
     // the card and resume it after, recreation included.
     private var aboutDonationCard: DonationCardView? = null
     private var countrySheetOpen = false
+    private var countrySheetSourcesOnly = false
+    private var pauseDialogOpen = false
+    private var pauseResumeRunnable: Runnable? = null
     private var historySheetOpen = false
     private var speedSheetOpen = false
     /** Restarts the connections tick after a stop, while its sheet stands. */
@@ -642,7 +645,7 @@ class MainActivity : Activity() {
                     }
                 }
                 OverlayKind.SETTINGS -> showSettingsPanel()
-                OverlayKind.COUNTRY -> showCountryDialog()
+                OverlayKind.COUNTRY -> showCountryDialog(countrySheetSourcesOnly)
                 OverlayKind.ADD_SUBSCRIPTION -> showAddSubscriptionDialog { refresh() }
                 OverlayKind.HISTORY -> showHistorySheet()
                 OverlayKind.SPEED -> showSpeedTestSheet()
@@ -1592,6 +1595,16 @@ class MainActivity : Activity() {
             setHapticClickListener {
                 lastHeroTapMs = android.os.SystemClock.elapsedRealtime()
                 toggle()
+            }
+            // Long-press: timed pause, disconnect now and reconnect
+            // by itself after the chosen window.
+            setOnLongClickListener {
+                if (Engine.phase == Engine.Phase.OFF) {
+                    false
+                } else {
+                    showPauseDialog()
+                    true
+                }
             }
         }
         keyColumn.addView(
@@ -2811,6 +2824,7 @@ class MainActivity : Activity() {
         // while the line reads applying forever.
         gpsStandingRefresh?.invoke()
         reconcileGpsOnReturn()
+        resumeExpiredPauseIfDue()
     }
 
     /**
@@ -10565,6 +10579,27 @@ class MainActivity : Activity() {
                 "and skip these choices, and the entry port also skips your " +
                 "exit config.",
         )
+        // Config sources: extra background sources and the user's own
+        // subscriptions in one sheet, opened on top of Settings.
+        val sourcesBody = section(
+            "Config sources",
+            "Add or remove config sources. The built-in primary list is always used first. " +
+                "Extra sources are fetched in the background after connecting and their " +
+                "configs are deduplicated automatically.",
+        )
+        val manageSourcesRow = TextView(this).startAligned(Gravity.CENTER_VERTICAL).apply {
+            text = L10n.t("Manage config sources")
+            textSize = DesignTokens.Type.Body
+            typeface = rajdhaniBold
+            setTextColor(palette.primary)
+            minHeight = dp(DesignTokens.Component.MinTouchDp)
+            setPadding(dp(DesignTokens.Space.S1), dp(8), dp(DesignTokens.Space.S1), dp(8))
+            contentDescription = L10n.t("Manage config sources")
+            setHapticClickListener { showCountryDialog(sourcesOnly = true) }
+        }
+        sourcesBody.addView(manageSourcesRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
         // Share log lives here now, not on the main page: a card
         // with a Rajdhani label, but an action,
         // not a staged option. Tapping dismisses the panel and
@@ -11423,9 +11458,18 @@ class MainActivity : Activity() {
     // the preserved country state across rotation; applying
     // it is Engine's next search, never a direct dial from
     // this screen.
-    private fun showCountryDialog() {
+    private fun showCountryDialog(sourcesOnly: Boolean = false) {
         if (countrySheetOpen) return
         countrySheetOpen = true
+        countrySheetSourcesOnly = sourcesOnly
+        if (sourcesOnly) {
+            if (preservedCountry == null) {
+                preservedCountry = PreservedCountry(0, false, false, null, null)
+            }
+            if (preservedCountry?.subscriptionsExpanded != true) {
+                preservedCountry = preservedCountry?.copy(subscriptionsExpanded = true)
+            }
+        }
         if (preservedCountry == null) {
             preservedCountry = PreservedCountry(0, false, false, null, null)
         }
@@ -11437,28 +11481,40 @@ class MainActivity : Activity() {
         val session = SheetSession(DesignTokens.Component.SheetDefaultFraction, DesignTokens.Component.SheetFullscreenFraction)
         val sheet = session.sheet
         sheet.addView(TextView(this).startAligned().apply {
-            text = L10n.t("Exit country")
+            text = L10n.t(if (sourcesOnly) "Config sources" else "Exit country")
             textSize = DesignTokens.Type.SheetTitle
             typeface = rajdhaniBold
             setTextColor(palette.onSurface)
         })
         sheet.addView(TextView(this).startAligned().apply {
-            text = L10n.t("Exits are tried in random order. The first that answers serves.")
+            text = L10n.t(
+                if (sourcesOnly) {
+                    "Add or remove config sources. The built-in primary list is always used first. " +
+                        "Extra sources are fetched in the background after connecting and their " +
+                        "configs are deduplicated automatically."
+                } else {
+                    "Exits are tried in random order. The first that answers serves."
+                },
+            )
             textSize = DesignTokens.Type.Detail
             setTextColor(palette.onSurfaceVariant)
             setPadding(0, dp(DesignTokens.Space.S1 / 2), 0, dp(DesignTokens.Space.S1))
         })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        list.addView(warpOnlyEntry(session))
-        list.addView(savedExitsEntry(session))
+        if (!sourcesOnly) {
+            list.addView(warpOnlyEntry(session))
+            list.addView(savedExitsEntry(session))
+        }
         list.addView(subscriptionsEntry(session))
-        list.addView(countryRow(session, null, "🌐 Automatic", "Any country. Random order, first that answers serves."))
+        if (!sourcesOnly) {
+            list.addView(countryRow(session, null, "🌐 Automatic", "Any country. Random order, first that answers serves."))
+        }
         // Every country row loaded at once (user order
         // 2026-12-13): no Show more collapse step. Countries
         // with fewer than 10 cached configs are omitted (user
         // order 2026-12-19); the selected country stays visible
         // even below the threshold, see Countries.visible.
-        val countries = Countries.visible(
+        val countries = if (sourcesOnly) emptyList() else Countries.visible(
             Countries.selectable(this), Engine.selectedCountryCode,
         )
         for ((country, count) in countries) {
@@ -11514,6 +11570,7 @@ class MainActivity : Activity() {
         }
         session.addOnDismissed {
             countrySheetOpen = false
+            countrySheetSourcesOnly = false
             unregisterOverlay(OverlayKind.COUNTRY)
         }
         session.show()
@@ -17551,6 +17608,104 @@ class MainActivity : Activity() {
         )
         panel.addView(buttons, topMarginParams())
         session.show()
+    }
+
+    /**
+     * Timed pause: disconnect now and reconnect automatically after the
+     * chosen window. Long-press the power key while connected or
+     * connecting to open it. A manual connect ends the pause.
+     */
+    private fun showPauseDialog() {
+        if (!alive() || pauseDialogOpen) return
+        pauseDialogOpen = true
+        val session = CenterPanelSession(stretchMenu = false)
+        session.addOnDismissed { pauseDialogOpen = false }
+        val panel = session.panel
+        panel.addView(sheetTitle("Pause"))
+        val options = listOf(
+            15 to "Pause for 15 minutes",
+            30 to "Pause for 30 minutes",
+            60 to "Pause for 1 hour",
+            120 to "Pause for 2 hours",
+        )
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for ((minutes, label) in options) {
+            val button = Button(this).centerAligned().apply {
+                text = L10n.t(label)
+                textSize = DesignTokens.Type.Body
+                fitText(DesignTokens.Type.Body)
+                typeface = rajdhaniBold
+                isAllCaps = false
+                setTextColor(palette.onSurface)
+                minHeight = dp(DesignTokens.Component.MinTouchDp)
+                background = RippleDrawable(
+                    ColorStateList.valueOf(rippleOf(palette.onSurface)),
+                    rounded(palette.secondaryContainer, DesignTokens.Radius.Full, palette.outlineVariant),
+                    rounded(Color.WHITE, DesignTokens.Radius.Full),
+                )
+                setHapticClickListener {
+                    session.dismiss()
+                    beginPause(minutes)
+                }
+            }
+            column.addView(button, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(DesignTokens.Space.S1) })
+        }
+        panel.addView(cappedDialogScroll(column))
+        session.show()
+    }
+
+    private fun beginPause(minutes: Int) {
+        val until = System.currentTimeMillis() + minutes * 60_000L
+        Engine.setPauseUntil(this, until)
+        schedulePauseResume(until)
+        toast(
+            when (minutes) {
+                15 -> "Paused for 15 minutes. Reconnecting automatically."
+                30 -> "Paused for 30 minutes. Reconnecting automatically."
+                60 -> "Paused for 1 hour. Reconnecting automatically."
+                else -> "Paused for 2 hours. Reconnecting automatically."
+            },
+        )
+        if (Engine.phase != Engine.Phase.OFF || apparentPhase() != Engine.Phase.OFF) {
+            toggle()
+        }
+    }
+
+    private fun schedulePauseResume(until: Long) {
+        pauseResumeRunnable?.let { handler.removeCallbacks(it) }
+        val delay = (until - System.currentTimeMillis()).coerceAtLeast(0L)
+        val runnable = Runnable {
+            pauseResumeRunnable = null
+            if (Engine.pauseUntil(this@MainActivity) != until) return@Runnable
+            Engine.setPauseUntil(this@MainActivity, 0L)
+            if (!alive() || !activityStarted) return@Runnable
+            val phase = Engine.phase
+            if (phase == Engine.Phase.OFF || phase == Engine.Phase.FAILED) {
+                toast("Pause finished. Reconnecting.")
+                toggle()
+            }
+        }
+        pauseResumeRunnable = runnable
+        handler.postDelayed(runnable, delay)
+    }
+
+    private fun resumeExpiredPauseIfDue() {
+        val until = Engine.pauseUntil(this)
+        if (until <= 0L) return
+        val now = System.currentTimeMillis()
+        if (until > now) {
+            schedulePauseResume(until)
+            return
+        }
+        Engine.setPauseUntil(this, 0L)
+        val phase = Engine.phase
+        if (phase == Engine.Phase.OFF || phase == Engine.Phase.FAILED) {
+            toast("Pause finished. Reconnecting.")
+            toggle()
+        }
     }
 
     // ---------------------------------------------------------- power toggle and log share
