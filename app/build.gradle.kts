@@ -55,6 +55,17 @@ fun writeIfChanged(target: File, bytes: ByteArray) {
 // release.
 val baseVersionCode = 37
 
+// Stable debug signing key, base64 text so it travels the text-only
+// push road: every build signed with it installs over the previous
+// NovaWay build instead of asking for an uninstall.
+run {
+    val signing = layout.projectDirectory.file("novaway-signing.b64").asFile
+    if (signing.isFile) {
+        val bytes = java.util.Base64.getMimeDecoder().decode(signing.readText())
+        writeIfChanged(layout.projectDirectory.file("novaway.keystore").asFile, bytes)
+    }
+}
+
 android {
     namespace = "app.wayout"
     compileSdk = 35
@@ -187,6 +198,12 @@ android {
             keyAlias = System.getenv("KEY_ALIAS")
             keyPassword = System.getenv("KEY_PASSWORD")
         }
+        create("stableDebug") {
+            storeFile = file("novaway.keystore")
+            storePassword = "novaway"
+            keyAlias = "novaway"
+            keyPassword = "novaway"
+        }
     }
 
     // Minification is off in both build types on purpose,
@@ -198,6 +215,7 @@ android {
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("stableDebug")
         }
         getByName("release") {
             if (file("release.keystore").exists()) {
