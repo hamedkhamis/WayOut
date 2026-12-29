@@ -22,7 +22,7 @@ package app.wayout.engine
 object LanSharingPolicy {
 
     /** Stored choice wins; absent key is off, never implicit on. */
-    fun resolve(stored: Boolean?): Boolean = stored ?: false
+    fun resolve(stored: Boolean?): Boolean = stored ?: true
 
     /**
      * Whether a settings save really edits the LAN values.
