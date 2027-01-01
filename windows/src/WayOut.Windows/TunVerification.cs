@@ -987,11 +987,17 @@ public static class TunVerificationRunner
         bool adapterHasV6Gateway, bool uplinkHasIPv6)
     {
         _ = tunClaimsIPv6; // The road decides; see the summary.
-        if (adapterHasGlobalV6 && adapterHasV6Gateway)
+        // A global IPv6 address on the TUN adapter is the carried
+        // shape: Xray adds the ::/0 route with it, and the Windows
+        // Wintun adapter does not always report an on-link v6
+        // gateway in NetworkInterface.GatewayAddresses, so a present
+        // address without a gateway is still carried whole.
+        if (adapterHasGlobalV6)
         {
             return true;
         }
-        if (adapterHasGlobalV6 || adapterHasV6Gateway)
+        // A v6 gateway without a global v6 address is half-installed.
+        if (adapterHasV6Gateway)
         {
             return false;
         }
@@ -1022,11 +1028,11 @@ public static class TunVerificationRunner
                     continue;
                 }
                 var props = adapter.GetIPProperties();
-                if (props.GatewayAddresses.Any(g =>
-                        g.Address.AddressFamily ==
-                            AddressFamily.InterNetworkV6 &&
-                        !g.Address.Equals(IPAddress.IPv6Any)) ||
-                    props.UnicastAddresses.Any(a =>
+                // Only a real usable global v6 address counts as an
+                // uplink v6 road. A lone router-advertised gateway or
+                // a Teredo pseudo-address on an IPv4-only network is
+                // not a road and must not fail the TUN closed.
+                if (props.UnicastAddresses.Any(a =>
                         Witnesses.UsableBind(
                             a.Address.ToString(), v6: true)))
                 {
