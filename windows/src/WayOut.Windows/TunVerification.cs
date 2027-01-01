@@ -139,7 +139,7 @@ public static class TunVerificationRunner
 
     public static NetworkInterface? FindAdapter() =>
         NetworkInterface.GetAllNetworkInterfaces()
-            .FirstOrDefault(n => n.Name == TunInbound.AdapterName &&
+            .FirstOrDefault(n => TunInbound.IsAdapterName(n.Name) &&
                 n.OperationalStatus == OperationalStatus.Up);
 
     private static async Task<NetworkInterface?> WaitForAdapterAsync(
@@ -280,8 +280,7 @@ public static class TunVerificationRunner
             if (adapter.OperationalStatus != OperationalStatus.Up
                 || adapter.NetworkInterfaceType
                     == NetworkInterfaceType.Loopback
-                || string.Equals(adapter.Name, TunInbound.AdapterName,
-                    StringComparison.OrdinalIgnoreCase))
+                || TunInbound.IsAdapterName(adapter.Name))
                 continue;
             if (snapshot.PropertiesError is { } error)
                 throw error;
@@ -486,8 +485,7 @@ public static class TunVerificationRunner
         {
             if (adapter.OperationalStatus != OperationalStatus.Up ||
                 adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                string.Equals(adapter.Name, TunInbound.AdapterName,
-                    StringComparison.OrdinalIgnoreCase))
+                TunInbound.IsAdapterName(adapter.Name))
                 continue;
             var properties = adapter.GetIPProperties();
             int? v4Metric = null;
@@ -665,8 +663,7 @@ public static class TunVerificationRunner
             if (adapter.OperationalStatus != OperationalStatus.Up ||
                 adapter.NetworkInterfaceType ==
                     NetworkInterfaceType.Loopback ||
-                string.Equals(adapter.Name, TunInbound.AdapterName,
-                    StringComparison.OrdinalIgnoreCase))
+                TunInbound.IsAdapterName(adapter.Name))
                 continue;
             // A properties failure skips the candidate here,
             // exactly the separate enumeration's catch; the
@@ -808,8 +805,7 @@ public static class TunVerificationRunner
         foreach (var route in defaultRoutes.OrderBy(r => r.Metric))
         {
             if (nameByIndex.TryGetValue(route.InterfaceIndex, out var name) &&
-                !string.Equals(name, TunInbound.AdapterName,
-                    StringComparison.OrdinalIgnoreCase) &&
+                !TunInbound.IsAdapterName(name) &&
                 !string.IsNullOrWhiteSpace(name))
             {
                 return name;
@@ -1022,8 +1018,7 @@ public static class TunVerificationRunner
                 if (adapter.OperationalStatus != OperationalStatus.Up ||
                     adapter.NetworkInterfaceType ==
                         NetworkInterfaceType.Loopback ||
-                    string.Equals(adapter.Name, TunInbound.AdapterName,
-                        StringComparison.OrdinalIgnoreCase))
+                    TunInbound.IsAdapterName(adapter.Name))
                 {
                     continue;
                 }
