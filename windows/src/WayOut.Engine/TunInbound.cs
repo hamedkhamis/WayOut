@@ -21,7 +21,7 @@
 // (the other half of the 2026-12-23 dead-browser road; WayOut
 // omitted both fields). autoSystemRoutingTable 0.0.0.0/0 plus ::/0
 // by the IPv6 decision below; sniffing http/tls/quic routeOnly
-// true, fakedns dropped with no fakedns server, Android shape
+// false, fakedns dropped with no fakedns server, Android shape
 // from the sample; StrictRoute becomes autoSystemWfpBlockLeak
 // ["dns","misconfigtun"] on Windows.
 // IPv6 decision copied exactly: with WFP leak block on, an IP version
@@ -130,7 +130,11 @@ public static class TunInbound
             {
                 ["enabled"] = true,
                 ["destOverride"] = new JsonArray { "http", "tls", "quic" },
-                ["routeOnly"] = true,
+                // routeOnly false (Android shape): the fake addresses
+                // FakeDNS hands out must be replaced by their domains
+                // so the exit resolves them; routeOnly true left the
+                // fake IP as the dial target and TUN data timed out.
+                ["routeOnly"] = false,
             },
         };
     }
