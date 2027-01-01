@@ -48,6 +48,17 @@ namespace WayOut.Engine;
 public static class TunInbound
 {
     public const string AdapterName = "xray_tun";
+
+    /// <summary>True for the TUN adapter's Windows connection name, including
+    /// the "xray_tun 2" suffix Windows assigns when an old connection name
+    /// still lingers in the Network Connections list from an earlier
+    /// session. Without this, verification looks for the exact name only
+    /// and reports the adapter absent while it is actually up and passing
+    /// traffic.</summary>
+    public static bool IsAdapterName(string? name) =>
+        name is not null &&
+        (string.Equals(name, AdapterName, StringComparison.OrdinalIgnoreCase) ||
+         name.StartsWith(AdapterName + " ", StringComparison.OrdinalIgnoreCase));
     public const string TunTag = "tun-in";
     public const int Mtu = 1280;
     public const string Gateway4 = "172.18.0.1/30";
