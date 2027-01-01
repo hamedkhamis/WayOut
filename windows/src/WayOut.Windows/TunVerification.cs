@@ -1190,19 +1190,49 @@ public static class TunVerificationRunner
     private static async Task<bool> HttpGenerate204Async(
         int? useSocksPort, int localSocksPort, CancellationToken ct)
     {
+        if (useSocksPort is { } socksPort)
+        {
+            return await OneHttpProbeAsync(
+                socksPort, "connectivitycheck.gstatic.com", 80, null, false, ct);
+        }
+        // OS-routed probes: the hostname checks plus IPv4-literal
+        // fallbacks. The hostname probes ride the OS resolver and
+        // therefore the TUN DNS hijack (FakeDNS answers, sniffing
+        // reverts the fake address to the domain, the exit resolves
+        // it); the literal probes carry no DNS dependency at all. A
+        // slow free exit can stall one target while the data plane
+        // is healthy, so any one HTTP answer over OS routing is
+        // proof the TUN carries data. Each candidate has its own
+        // short bound.
+        if (await OneHttpProbeAsync(null, "connectivitycheck.gstatic.com", 80, null, false, ct))
+            return true;
+        if (await OneHttpProbeAsync(null, "www.gstatic.com", 80, null, false, ct))
+            return true;
+        if (await OneHttpProbeAsync(null, "cp.cloudflare.com", 80, null, false, ct))
+            return true;
+        if (await OneHttpProbeAsync(null, "1.1.1.1", 80, "1.1.1.1", true, ct))
+            return true;
+        return await OneHttpProbeAsync(null, "8.8.8.8", 80, "8.8.8.8", true, ct);
+    }
+
+    private static async Task<bool> OneHttpProbeAsync(
+        int? useSocksPort, string host, int port, string? ipLiteral,
+        bool acceptAnyStatus, CancellationToken outerCt)
+    {
+        using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt);
+        probeCts.CancelAfter(TimeSpan.FromSeconds(6));
+        var ct = probeCts.Token;
         try
         {
             TcpClient? client;
             if (useSocksPort is { } socksPort)
             {
-                client = await SocksClientAsync(
-                    socksPort, "connectivitycheck.gstatic.com", 80, ct);
+                client = await SocksClientAsync(socksPort, host, port, ct);
             }
             else
             {
                 client = new TcpClient();
-                await client.ConnectAsync(
-                    "connectivitycheck.gstatic.com", 80, ct);
+                await client.ConnectAsync(ipLiteral ?? host, port, ct);
             }
             if (client is null)
             {
@@ -1217,18 +1247,23 @@ public static class TunVerificationRunner
                 // string, not bytes (CI 226 CS1503).
                 var request = Encoding.ASCII.GetBytes(
                     "GET /generate_204 HTTP/1.1\r\n" +
-                    "Host: connectivitycheck.gstatic.com\r\n" +
+                    "Host: " + host + "\r\n" +
                     "Connection: close\r\n\r\n");
                 await stream.WriteAsync(request, ct);
                 var statusLine = await ReadStatusLineAsync(stream, ct);
-                return statusLine is not null &&
-                    HttpStatusIsSuccess(statusLine);
+                if (statusLine is null)
+                {
+                    return false;
+                }
+                return acceptAnyStatus
+                    ? statusLine.StartsWith("HTTP/", StringComparison.Ordinal)
+                    : HttpStatusIsSuccess(statusLine);
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException
             or OperationCanceledException)
         {
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            if (outerCt.IsCancellationRequested)
             {
                 throw;
             }
