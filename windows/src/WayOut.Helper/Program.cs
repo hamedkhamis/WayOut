@@ -445,7 +445,9 @@ sealed class HelperState(LaunchBinding launch)
 
     private HelperReply Status()
     {
-        var last = _coreOutput.Count > 0 ? _coreOutput.Last() : "";
+        var last = _coreOutput.Count > 0
+            ? string.Join(" || ", _coreOutput.Skip(Math.Max(0, _coreOutput.Count - 6)))
+            : "";
         return new HelperReply(
             true,
             $"state={_session} tunCore={LiveCorePid() ?? 0} " +
