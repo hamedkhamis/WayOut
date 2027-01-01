@@ -708,7 +708,14 @@ sealed class HelperState(LaunchBinding launch)
             psi.ArgumentList.Add("/remove-device");
             psi.ArgumentList.Add($@"SWD\Wintun\{{{guid}}}");
             using var proc = Process.Start(psi);
-            proc?.WaitForExit(5000);
+            if (proc is not null && proc.WaitForExit(5000) && proc.ExitCode == 0)
+            {
+                // Give PnP/NDIS a beat to release the old interface
+                // before Xray asks Wintun for the same adapter name;
+                // the stale device otherwise raced the fresh create
+                // and left the adapter absent on retries.
+                Thread.Sleep(800);
+            }
         }
         catch { /* PattN logs and continues; core start decides */ }
     }
