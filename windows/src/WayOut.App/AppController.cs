@@ -3304,7 +3304,8 @@ public sealed partial class AppController : IDisposable
     // falling back to full inside this same start or, on a light
     // failure, to one full retry by the caller.
     private async Task<TunStartOutcome> StartTunCoreLockedAsync(
-
+        CancellationToken ct, TunSwitchShape? standing = null,
+        bool adapterRetried = false)
     {
         if (_helper is null || _serving is null)
             return TunStartOutcome.Failed;
@@ -3326,7 +3327,13 @@ public sealed partial class AppController : IDisposable
                 return TunStartOutcome.Failed;
             }
             _egressInterface = physicalInterface;
-        CancellationToken ct, TunSwitchShape? standing = null, bool adapterRetried = false)
+            var (ipv6Disabled, hasGlobalIpv6) = Ipv6Shape();
+            // IPv6 enters the TUN only when the uplink actually has
+            // a usable global v6 road. On an IPv4-only shape (no
+            // global v6 address, no v6 route) the old hardcoded true
+            // made the TUN claim 3fff:: while the verification IPv6
+            // leg failed closed every time.
+            var tunCarriesIPv6 = !ipv6Disabled && hasGlobalIpv6;
             var lanShape = LanListenShape();
             var decision = TunSwitchCost.BeforeStart(
                 standing, physicalInterface, _state.KillSwitchUp,
@@ -3357,7 +3364,7 @@ public sealed partial class AppController : IDisposable
                 InboundConfig.ApplyTun(
                     ChainConfig.ServingTun(_serving.Candidate, _tunLocalPort,
                         RequireCredentials(), physicalInterface,
-
+                        enableIPv6Address: tunCarriesIPv6, ipv6Disabled, hasGlobalIpv6),
                     _tunLocalPort, secondaryPort, _tunApiPort),
                 RoutingOptionsLocked(tunConfig: true));
             await File.WriteAllTextAsync(TunConfigFile, json, ct)
@@ -3452,16 +3459,35 @@ public sealed partial class AppController : IDisposable
             // verdict either, the full retry decides.
             var verification = decision.DataPlaneOnlyVerification
                 ? await TunVerificationRunner.RunSwitchAsync(
-                        enableIPv6Address: tunCarriesIPv6, ipv6Disabled, hasGlobalIpv6),
+                    _tunLocalPort, tunCarriesIPv6: tunCarriesIPv6, ct)
                     .ConfigureAwait(false)
                 : await TunVerificationRunner.RunAsync(
-                        enableIPv6Address: tunCarriesIPv6, ipv6Disabled, hasGlobalIpv6),
+                    _tunLocalPort, tunCarriesIPv6: tunCarriesIPv6, ct)
                     .ConfigureAwait(false);
-
+            if (!verification.Passed)
             {
+                var helperStatus = await _helper.SendAsync(
+                    new HelperRequest(HelperOp.Status), ct)
+                    .ConfigureAwait(false);
+                AddLog($"TUN helper status: {helperStatus.Message}");
+                if (!verification.AdapterPresent && !lightAttempted && !adapterRetried)
+                {
+                    // Wintun adapter creation can race the stale device
+                    // removal after an earlier session; stop the core,
+                    // settle, and retry the core once before giving TUN
+                    // up for this connect.
+                    AddLog("TUN adapter missing, retrying the TUN core once");
+                    await _helper.SendAsync(
+                        new HelperRequest(HelperOp.StopTunCore), ct)
+                        .ConfigureAwait(false);
+                    DeleteTunConfigFile();
+                    await Task.Delay(1500, ct).ConfigureAwait(false);
+                    return await StartTunCoreLockedAsync(
+                            ct, standing, adapterRetried: true)
+                        .ConfigureAwait(false);
+                }
                 if (!lightAttempted) AddStep("Tunnel failed");
                 AddLog(verification.Narration);
-                AddLog($"TUN verification legs: {verification.Detail}");
                 _log.Incident("tun",
                     ("leg", verification.FirstFailure?.ToString() ?? "unknown"),
                     ("detail", verification.Detail));
@@ -3519,12 +3545,17 @@ public sealed partial class AppController : IDisposable
     {
         try
         {
+            // A real global v6 road only: up non-TUN adapters with
+            // a usable 2000::/3 address (Witnesses.UsableBind also
+            // drops link-local, ULA, Teredo and documentation shapes).
             var hasGlobal = NetworkInterface.GetAllNetworkInterfaces()
                 .Where(n => n.OperationalStatus == OperationalStatus.Up &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
                             n.Name != TunInbound.AdapterName)
                 .SelectMany(n => n.GetIPProperties().UnicastAddresses)
                 .Any(a => a.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
-            if (!verification.Passed && !verification.AdapterPresent && !lightAttempted && !adapterRetried) { var retryStatus = await _helper.SendAsync(new HelperRequest(HelperOp.Status), ct).ConfigureAwait(false); AddLog($"TUN helper status before adapter retry: {retryStatus.Message}"); await _helper.SendAsync(new HelperRequest(HelperOp.StopTunCore), ct).ConfigureAwait(false); DeleteTunConfigFile(); await Task.Delay(1500, ct).ConfigureAwait(false); return await StartTunCoreLockedAsync(ct, standing, adapterRetried: true).ConfigureAwait(false); } if (!verification.Passed) { var failedStatus = await _helper.SendAsync(new HelperRequest(HelperOp.Status), ct).ConfigureAwait(false); AddLog($"TUN helper status: {failedStatus.Message}"); } if (!verification.Passed)
+                          Witnesses.UsableBind(a.Address.ToString(), v6: true));
             return (Ipv6DisabledByOs(), hasGlobal);
         }
         catch
