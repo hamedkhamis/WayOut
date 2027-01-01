@@ -49,8 +49,8 @@ namespace WayOut.Windows;
 public static class TunVerificationRunner
 {
     private static readonly TimeSpan AdapterTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan DnsTimeout = TimeSpan.FromSeconds(6);
-    private static readonly TimeSpan DataTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan DnsTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DataTimeout = TimeSpan.FromSeconds(30);
 
     public static async Task<TunVerification> RunAsync(
         int localSocksPort, bool tunCarriesIPv6,
