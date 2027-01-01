@@ -82,10 +82,15 @@ public static class RoutingConfig
         foreach (var outbound in RoutingRules.BuildOutbounds(options))
             outbounds.Add(outbound!.DeepClone());
         // DNS mechanism, Android DnsConfig whole: section, and
-        // sniffing so domain rules and fakedns see names. Local
-        // and guest routeOnly false (Android socks shape); TUN
-        // routeOnly true; fakedns rides destOverride exactly
-        // while a fakedns scope stands.
+        // sniffing so domain rules and fakedns see names. Every
+        // inbound routeOnly false (Android shape), TUN included:
+        // FakeDNS answers every foreign name with a fake address
+        // (198.18.0.0/15 and 2001:2::/48) and the fakedns
+        // destOverride only reverts that address to its domain
+        // when the sniffed name may replace the destination.
+        // With routeOnly true on TUN the core dialed the fake IP
+        // itself and every tunnelled connection timed out; fakedns
+        // rides destOverride exactly while a fakedns scope stands.
         config["dns"] = DnsConfig.BuildSection(options);
         // Fakedns sniffing follows the fakedns scope, manual
         // domain scopes included, never routing-active alone:
@@ -116,7 +121,10 @@ public static class RoutingConfig
                 {
                     ["enabled"] = true,
                     ["destOverride"] = dest,
-                    ["routeOnly"] = true,
+                    // routeOnly false so a FakeDNS address is
+                    // reverted to its domain and the exit resolves
+                    // it; true left the fake IP as the destination.
+                    ["routeOnly"] = false,
                 };
             }
         }
