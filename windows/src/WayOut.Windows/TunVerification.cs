@@ -48,7 +48,7 @@ namespace WayOut.Windows;
 
 public static class TunVerificationRunner
 {
-    private static readonly TimeSpan AdapterTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AdapterTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DnsTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan DataTimeout = TimeSpan.FromSeconds(8);
 
@@ -139,7 +139,7 @@ public static class TunVerificationRunner
 
     public static NetworkInterface? FindAdapter() =>
         NetworkInterface.GetAllNetworkInterfaces()
-            .FirstOrDefault(n => TunInbound.IsAdapterName(n.Name) &&
+            .FirstOrDefault(n => TunInbound.IsTunAdapterIdentity(n.Name, n.Id) &&
                 n.OperationalStatus == OperationalStatus.Up);
 
     private static async Task<NetworkInterface?> WaitForAdapterAsync(
@@ -280,7 +280,7 @@ public static class TunVerificationRunner
             if (adapter.OperationalStatus != OperationalStatus.Up
                 || adapter.NetworkInterfaceType
                     == NetworkInterfaceType.Loopback
-                || TunInbound.IsAdapterName(adapter.Name))
+                || TunInbound.IsTunAdapterIdentity(adapter.Name, adapter.Id))
                 continue;
             if (snapshot.PropertiesError is { } error)
                 throw error;
@@ -485,7 +485,7 @@ public static class TunVerificationRunner
         {
             if (adapter.OperationalStatus != OperationalStatus.Up ||
                 adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                TunInbound.IsAdapterName(adapter.Name))
+                TunInbound.IsTunAdapterIdentity(adapter.Name, adapter.Id))
                 continue;
             var properties = adapter.GetIPProperties();
             int? v4Metric = null;
@@ -663,7 +663,7 @@ public static class TunVerificationRunner
             if (adapter.OperationalStatus != OperationalStatus.Up ||
                 adapter.NetworkInterfaceType ==
                     NetworkInterfaceType.Loopback ||
-                TunInbound.IsAdapterName(adapter.Name))
+                TunInbound.IsTunAdapterIdentity(adapter.Name, adapter.Id))
                 continue;
             // A properties failure skips the candidate here,
             // exactly the separate enumeration's catch; the
@@ -1018,7 +1018,7 @@ public static class TunVerificationRunner
                 if (adapter.OperationalStatus != OperationalStatus.Up ||
                     adapter.NetworkInterfaceType ==
                         NetworkInterfaceType.Loopback ||
-                    TunInbound.IsAdapterName(adapter.Name))
+                    TunInbound.IsTunAdapterIdentity(adapter.Name, adapter.Id))
                 {
                     continue;
                 }
