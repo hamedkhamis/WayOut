@@ -34,8 +34,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.release && 'wayout-release-windows' || format('wayout-{0}-{1}', github.workflow, github.sha) }}
-  cancel-in-progress: false
+  group: ${{ inputs.release && 'wayout-release-windows' || format('wayout-{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: ${{ !inputs.release }}
 
 jobs:
   build:
