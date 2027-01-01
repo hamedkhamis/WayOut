@@ -56,7 +56,8 @@ public static class TunVerificationRunner
         int localSocksPort, bool tunCarriesIPv6,
         CancellationToken ct = default)
     {
-        var adapter = await WaitForAdapterAsync(ct);
+        var adapter = await WaitForAdapterConfiguredAsync(
+            await WaitForAdapterAsync(ct), tunCarriesIPv6, ct);
         var adapterPresent = adapter is not null;
         var routesStrict = adapterPresent
             && DefaultRouteOnAdapter(adapter!);
@@ -96,7 +97,8 @@ public static class TunVerificationRunner
         int localSocksPort, bool tunCarriesIPv6,
         CancellationToken ct = default)
     {
-        var adapter = FindAdapter();
+        var adapter = await WaitForAdapterConfiguredAsync(
+            FindAdapter(), tunCarriesIPv6, ct);
         var adapterPresent = adapter is not null;
         var routesStrict = adapterPresent
             && DefaultRouteOnAdapter(adapter!);
@@ -157,6 +159,39 @@ public static class TunVerificationRunner
             }
             await Task.Delay(250, ct);
         }
+    }
+
+    private static async Task<NetworkInterface?> WaitForAdapterConfiguredAsync(
+        NetworkInterface? adapter, bool tunCarriesIPv6, CancellationToken ct)
+    {
+        // Windows publishes the Wintun adapter as Up before Xray has
+        // finished setting its addresses, routes, MTU and DNS; reading
+        // the interface the instant it appears saw half-built state
+        // (default fec0 DNS placeholders, missing IPv6 address) and
+        // failed TUN verification on a healthy tunnel. Poll until the
+        // adapter is really configured, bounded.
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
+        while (DateTimeOffset.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            adapter = FindAdapter();
+            if (adapter is not null)
+            {
+                try
+                {
+                    var dnsOk = AdapterDns(adapter).Ok;
+                    var routesOk = DefaultRouteOnAdapter(adapter);
+                    var v6Ok = !tunCarriesIPv6 ||
+                        adapter.GetIPProperties().UnicastAddresses.Any(a =>
+                            a.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
+                            !a.Address.IsIPv6LinkLocal);
+                    if (dnsOk && routesOk && v6Ok) return adapter;
+                }
+                catch (NetworkInformationException) { }
+            }
+            try { await Task.Delay(250, ct); }
+            catch (OperationCanceledException) { break; }
+        }
+        return FindAdapter();
     }
 
     /// <summary>Adapter LUID for the kill-switch interface permit,
