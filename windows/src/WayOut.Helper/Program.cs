@@ -692,30 +692,78 @@ sealed class HelperState(LaunchBinding launch)
         return new HelperReply(true, "TUN core started", CorePid: core.Id);
     }
 
-    private static void RemoveStaleTunDevice()
+    private static string StaleTunDeviceId()
+    {
+        var hash = System.Security.Cryptography.MD5.HashData(
+            System.Text.Encoding.UTF8.GetBytes("xray_tun"));
+        return $@"SWD\Wintun\{{{new Guid(hash)}}}";
+    }
+
+    private static bool TunDevicePresent(string instanceId)
     {
         try
         {
-            var hash = System.Security.Cryptography.MD5.HashData(
-                System.Text.Encoding.UTF8.GetBytes("xray_tun"));
-            var guid = new Guid(hash);
             var psi = new ProcessStartInfo
             {
                 FileName = "pnputil.exe",
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
             };
-            psi.ArgumentList.Add("/remove-device");
-            psi.ArgumentList.Add($@"SWD\Wintun\{{{guid}}}");
+            psi.ArgumentList.Add("/enum-devices");
+            psi.ArgumentList.Add("/instanceid");
+            psi.ArgumentList.Add(instanceId);
             using var proc = Process.Start(psi);
-            if (proc is not null && proc.WaitForExit(5000) && proc.ExitCode == 0)
+            if (proc is null) return false;
+            var text = proc.StandardOutput.ReadToEnd();
+            proc.StandardError.ReadToEnd();
+            proc.WaitForExit(5000);
+            return text.Contains(instanceId, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // A stale/phantom Wintun device with the same instance id makes
+    // WintunCreateAdapter fail with "The system cannot find the file
+    // specified" (Xray-core #6799, v2rayN #10368): Xray chokes on the
+    // leftover device node from an earlier hard-killed session. Remove
+    // it with pnputil, retry, and confirm it is gone before spawning the
+    // TUN core so the fresh create starts from a clean PnP state.
+    private static void RemoveStaleTunDevice()
+    {
+        try
+        {
+            var instanceId = StaleTunDeviceId();
+            for (var attempt = 0; attempt < 6; attempt++)
             {
-                // Give PnP/NDIS a beat to release the old interface
-                // before Xray asks Wintun for the same adapter name;
-                // the stale device otherwise raced the fresh create
-                // and left the adapter absent on retries.
-                Thread.Sleep(800);
+                if (!TunDevicePresent(instanceId)) break;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "pnputil.exe",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                psi.ArgumentList.Add("/remove-device");
+                psi.ArgumentList.Add(instanceId);
+                psi.ArgumentList.Add("/subtree");
+                using var proc = Process.Start(psi);
+                if (proc is not null)
+                {
+                    proc.StandardOutput.ReadToEnd();
+                    proc.StandardError.ReadToEnd();
+                    proc.WaitForExit(10000);
+                }
+                Thread.Sleep(500);
             }
+            // Give PnP/NDIS a beat to release the old interface before
+            // Xray asks Wintun for the same adapter name.
+            if (!TunDevicePresent(instanceId)) Thread.Sleep(400);
         }
         catch { /* PattN logs and continues; core start decides */ }
     }
@@ -754,6 +802,13 @@ sealed class HelperState(LaunchBinding launch)
     private HelperReply StopTunCore()
     {
         var confirmed = StopCore();
+        if (confirmed)
+        {
+            // Xray's adapter can linger as a phantom Wintun device after
+            // a hard kill; clear it now so the next TUN start is not
+            // blocked by the orphaned device node.
+            RemoveStaleTunDevice();
+        }
         return confirmed
             ? new HelperReply(true, "TUN core stopped",
                 CoreExitCode: _coreExitCode)
