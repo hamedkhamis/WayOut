@@ -3552,7 +3552,7 @@ public sealed partial class AppController : IDisposable
                 .Where(n => n.OperationalStatus == OperationalStatus.Up &&
                             n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                             n.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
-                            n.Name != TunInbound.AdapterName)
+                            !TunInbound.IsAdapterName(n.Name))
                 .SelectMany(n => n.GetIPProperties().UnicastAddresses)
                 .Any(a => a.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
                           Witnesses.UsableBind(a.Address.ToString(), v6: true));
