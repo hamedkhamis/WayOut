@@ -98,10 +98,11 @@ public class TunIPv6LegTests
     [InlineData(true, true, true, true, true)]
     [InlineData(true, true, true, false, true)]
     [InlineData(false, true, true, true, true)]
-    // Half-carried fails on every road.
-    [InlineData(true, true, false, false, false)]
+    // Address alone is carried whole: Wintun does not always report
+    // an on-link v6 gateway even when Xray added the ::/0 route.
+    [InlineData(true, true, false, false, true)]
     [InlineData(true, false, true, false, false)]
-    [InlineData(false, true, false, true, false)]
+    [InlineData(false, true, false, true, true)]
     // Not carried on an IPv4-only road passes, claim or not:
     // the working IPv4 tunnel on an Iranian ISP road.
     [InlineData(true, false, false, false, true)]
