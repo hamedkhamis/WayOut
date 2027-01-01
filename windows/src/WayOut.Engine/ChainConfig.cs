@@ -831,9 +831,10 @@ public static class ChainConfig
     // The helper TUN config is the one config that runs
     // elevated, so its inbound is exact: adapter, MTU, gateway
     // and route variants TunInbound.Build can emit, WFP leak
-    // block always, sniffing routeOnly with fakedns only as the
-    // routing-active extra. Anything else is a planted or torn
-    // config, refused before the helper core starts.
+    // block always, sniffing routeOnly false (FakeDNS needs the
+    // sniffed name to replace the fake address) with fakedns only
+    // as the routing-active extra. Anything else is a planted or
+    // torn config, refused before the helper core starts.
     private static void ValidateTunInbound(JsonObject inbound)
     {
         var settings = inbound["settings"] as JsonObject;
@@ -862,7 +863,7 @@ public static class ChainConfig
             leak is not { Count: 2 } || leak[0] != "dns" ||
             leak[1] != "misconfigtun" ||
             !ValidSniffing(inbound["sniffing"] as JsonObject,
-                routeOnly: true))
+                routeOnly: false))
         {
             throw new ChainConfigException(
                 "tun inbound is not the built TunInbound shape");
