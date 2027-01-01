@@ -3470,6 +3470,11 @@ public sealed partial class AppController : IDisposable
                     new HelperRequest(HelperOp.Status), ct)
                     .ConfigureAwait(false);
                 AddLog($"TUN helper status: {helperStatus.Message}");
+                if (!verification.AdapterPresent)
+                {
+                    foreach (var probe in NetworkInterface.GetAllNetworkInterfaces())
+                        AddLog($"TUN probe iface: name={probe.Name} desc={probe.Description} status={probe.OperationalStatus} id={probe.Id}");
+                }
                 if (!verification.AdapterPresent && !lightAttempted && !adapterRetried)
                 {
                     // Wintun adapter creation can race the stale device
@@ -3552,7 +3557,7 @@ public sealed partial class AppController : IDisposable
                 .Where(n => n.OperationalStatus == OperationalStatus.Up &&
                             n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
                             n.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
-                            !TunInbound.IsAdapterName(n.Name))
+                            !TunInbound.IsTunAdapterIdentity(n.Name, n.Id))
                 .SelectMany(n => n.GetIPProperties().UnicastAddresses)
                 .Any(a => a.Address.AddressFamily == AddressFamily.InterNetworkV6 &&
                           Witnesses.UsableBind(a.Address.ToString(), v6: true));
