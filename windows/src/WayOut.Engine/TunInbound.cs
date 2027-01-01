@@ -59,6 +59,22 @@ public static class TunInbound
         name is not null &&
         (string.Equals(name, AdapterName, StringComparison.OrdinalIgnoreCase) ||
          name.StartsWith(AdapterName + " ", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The adapter GUID Wintun derives from AdapterName (MD5 of the
+    /// UTF-8 name), D format. The Windows connection alias can pick up a
+    /// " 1"/" 2" suffix after stale names, but the adapter's
+    /// NetCfgInstanceId stays this GUID, so identity matching survives any
+    /// alias rename.</summary>
+    public static string AdapterGuidText { get; } = new Guid(
+        System.Security.Cryptography.MD5.HashData(
+            System.Text.Encoding.UTF8.GetBytes(AdapterName))).ToString("D");
+
+    /// <summary>True when the adapter is ours by connection name (including
+    /// the deduped "xray_tun N" form) or by its stable instance GUID.</summary>
+    public static bool IsTunAdapterIdentity(string? name, string? id) =>
+        IsAdapterName(name) ||
+        (id is not null && string.Equals(
+            id.Trim('{', '}'), AdapterGuidText, StringComparison.OrdinalIgnoreCase));
     public const string TunTag = "tun-in";
     public const int Mtu = 1280;
     public const string Gateway4 = "172.18.0.1/30";
